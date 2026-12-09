@@ -466,7 +466,16 @@
         },
         "category": {
           "type": "string",
-          "enum": ["BREAKFAST", "LUNCH", "SNACKS", "BEVERAGES", "COMBO"]
+          "enum": [
+            "South Indian",
+            "Breakfast",
+            "Punjabi",
+            "Street Food",
+            "Meals",
+            "Snacks",
+            "Beverages",
+            "Instant"
+          ]
         },
         "price": {
           "type": "number"
@@ -475,6 +484,13 @@
           "type": "string",
           "enum": ["A", "B", "C", "D"],
           "description": "A=Ready, B=Fresh, C=Batch, D=Advance"
+        },
+        "preBookingType": {
+          "type": "string",
+          "enum": ["no", "optional", "recommended", "required"]
+        },
+        "preBookingRequired": {
+          "type": "boolean"
         },
         "batchSize": {
           "type": "integer"
@@ -488,11 +504,19 @@
         "slotCapacity": {
           "type": "integer"
         },
+        "capacityMode": {
+          "type": "string",
+          "enum": ["slot", "dailyLimit", "stock"]
+        },
+        "dailyLimit": {
+          "type": "integer"
+        },
         "cancelCutoffMinutes": {
           "type": "integer"
         },
-        "preBookingRequired": {
-          "type": "boolean"
+        "cancelCutoffMode": {
+          "type": "string",
+          "enum": ["minutes", "instant"]
         },
         "availabilityStatus": {
           "type": "string",
@@ -501,8 +525,16 @@
         "limitedQtyRemaining": {
           "type": "integer"
         },
+        "slotAvailability": {
+          "type": "object",
+          "description": "Optional per-slot availability overrides toggled by Staff"
+        },
         "isVeg": {
           "type": "boolean"
+        },
+        "imageKeyword": {
+          "type": "string",
+          "maxLength": 120
         },
         "imageUrl": {
           "type": "string",
@@ -535,14 +567,19 @@
         "category",
         "price",
         "prepType",
+        "preBookingType",
+        "preBookingRequired",
         "batchSize",
         "batchTimeMinutes",
         "bufferMinutes",
         "slotCapacity",
+        "capacityMode",
         "cancelCutoffMinutes",
-        "preBookingRequired",
+        "cancelCutoffMode",
         "availabilityStatus",
         "isVeg",
+        "imageKeyword",
+        "imageUrl",
         "createdAt",
         "updatedAt",
         "updatedBy"
@@ -982,6 +1019,10 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "actorName": {
+          "type": "string",
+          "maxLength": 80
+        },
         "actorRole": {
           "type": "string",
           "enum": ["student", "staff", "collector", "admin", "system"]
@@ -996,6 +1037,7 @@
             "ORDER_EXPIRED",
             "ITEM_CREATED",
             "ITEM_UPDATED",
+            "ITEM_DELETED",
             "ITEM_AVAILABILITY_CHANGED",
             "SLOT_OPENED_CLOSED",
             "WALKIN_RECORDED",
@@ -1027,6 +1069,14 @@
         "afterStatus": {
           "type": "string",
           "maxLength": 64
+        },
+        "oldValue": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "newValue": {
+          "type": "string",
+          "maxLength": 400
         },
         "createdAt": {
           "type": "string",

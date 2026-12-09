@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Clock, GraduationCap, Leaf, LogOut, QrCode, Utensils } from 'lucide-react';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
@@ -71,8 +72,14 @@ export default function StudentPortalPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <Badge variant="success">{profile.status}</Badge>
+                  <Button asChild>
+                    <Link href="/student/menu">
+                      <Utensils className="h-4 w-4" />
+                      <span>Browse Canteen Menu</span>
+                    </Link>
+                  </Button>
                   <Button
                     type="button"
                     variant="outline"
@@ -100,12 +107,20 @@ export default function StudentPortalPage() {
                   <CardHeader className="p-0 pb-2">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
                       <Utensils className="h-4 w-4" />
-                      <span>Instant Ordering</span>
+                      <span>Live Canteen Menu</span>
                     </div>
-                    <CardTitle className="text-lg">Live Queue ETAs</CardTitle>
+                    <CardTitle className="text-lg">28 Pure Veg Dishes</CardTitle>
                   </CardHeader>
-                  <CardContent className="p-0 text-sm text-[var(--mealo-muted)]">
-                    Browse today&apos;s campus dishes with honest wait ranges and instant QR counter tokens.
+                  <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
+                    <p>
+                      Filter South Indian, Breakfast, Punjabi, Meals, Snacks & Beverages with live availability.
+                    </p>
+                    <Link
+                      href="/student/menu"
+                      className="inline-flex text-sm font-semibold text-[#2F9E44] hover:underline"
+                    >
+                      Open Menu →
+                    </Link>
                   </CardContent>
                 </Card>
 
@@ -145,10 +160,10 @@ export default function StudentPortalPage() {
                 <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
                 <div>
                   <p className="font-heading text-base font-semibold">
-                    Student authentication & profile active
+                    Canteen Menu & Cart Ready
                   </p>
                   <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                    Your Firestore student record and verified session cookie are active. Live menu ordering, 10-minute slot reservation, and QR pickup tokens unlock in the next phase.
+                    Explore the full vegetarian menu and build your order cart. 10-minute slot checkout and QR pickup tokens unlock in the next phase.
                   </p>
                 </div>
               </div>

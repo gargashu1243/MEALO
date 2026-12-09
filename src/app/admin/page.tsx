@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { LogOut, Shield } from 'lucide-react';
+import { LogOut, Shield, Utensils } from 'lucide-react';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { AdminUsersPanel } from '@/components/admin/AdminUsersPanel';
@@ -51,11 +52,17 @@ export default function AdminPortalPage() {
                   Welcome, {profile.displayName}
                 </h1>
                 <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                  Signed in as {user?.email} · Manage Staff & Collector IDs and user access rules.
+                  Signed in as {user?.email} · Manage Staff & Collector IDs, user access rules, and canteen menu catalog.
                 </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Badge variant="success">{profile.status}</Badge>
+                <Button asChild variant="accent">
+                  <Link href="/admin/menu">
+                    <Utensils className="h-4 w-4" />
+                    <span>Manage Menu</span>
+                  </Link>
+                </Button>
                 <Button
                   type="button"
                   variant="outline"

@@ -221,35 +221,47 @@ service cloud.firestore {
     function isValidMenuItem(data) {
       return data.keys().hasAll([
           'id', 'name', 'nameHi', 'category', 'price', 'prepType',
-          'batchSize', 'batchTimeMinutes', 'bufferMinutes', 'slotCapacity',
-          'cancelCutoffMinutes', 'preBookingRequired', 'availabilityStatus',
-          'isVeg', 'createdAt', 'updatedAt', 'updatedBy'
+          'preBookingType', 'preBookingRequired', 'batchSize', 'batchTimeMinutes',
+          'bufferMinutes', 'slotCapacity', 'capacityMode', 'cancelCutoffMinutes',
+          'cancelCutoffMode', 'availabilityStatus', 'isVeg', 'imageKeyword',
+          'imageUrl', 'createdAt', 'updatedAt', 'updatedBy'
         ])
         && data.keys().hasOnly([
           'id', 'name', 'nameHi', 'description', 'descriptionHi', 'category',
-          'price', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes',
-          'slotCapacity', 'cancelCutoffMinutes', 'preBookingRequired',
-          'availabilityStatus', 'limitedQtyRemaining', 'isVeg', 'imageUrl',
-          'calories', 'allergens', 'createdAt', 'updatedAt', 'updatedBy'
+          'price', 'prepType', 'preBookingType', 'preBookingRequired',
+          'batchSize', 'batchTimeMinutes', 'bufferMinutes', 'slotCapacity',
+          'capacityMode', 'dailyLimit', 'cancelCutoffMinutes', 'cancelCutoffMode',
+          'availabilityStatus', 'limitedQtyRemaining', 'slotAvailability',
+          'isVeg', 'imageKeyword', 'imageUrl', 'calories', 'allergens',
+          'createdAt', 'updatedAt', 'updatedBy'
         ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.nameHi is string && data.nameHi.size() >= 2 && data.nameHi.size() <= 120
         && isOptionalString(data, 'description', 500)
         && isOptionalString(data, 'descriptionHi', 500)
-        && data.category in ['BREAKFAST', 'LUNCH', 'SNACKS', 'BEVERAGES', 'COMBO']
+        && data.category in [
+          'South Indian', 'Breakfast', 'Punjabi', 'Street Food',
+          'Meals', 'Snacks', 'Beverages', 'Instant'
+        ]
         && (data.price is int || data.price is float) && data.price >= 0 && data.price <= 10000
         && data.prepType in ['A', 'B', 'C', 'D']
+        && data.preBookingType in ['no', 'optional', 'recommended', 'required']
+        && data.preBookingRequired is bool
         && data.batchSize is int && data.batchSize >= 1 && data.batchSize <= 500
         && data.batchTimeMinutes is int && data.batchTimeMinutes >= 0 && data.batchTimeMinutes <= 240
         && data.bufferMinutes is int && data.bufferMinutes >= 0 && data.bufferMinutes <= 120
         && data.slotCapacity is int && data.slotCapacity >= 1 && data.slotCapacity <= 2000
+        && data.capacityMode in ['slot', 'dailyLimit', 'stock']
+        && isOptionalInt(data, 'dailyLimit', 1, 5000)
         && data.cancelCutoffMinutes is int && data.cancelCutoffMinutes >= 0 && data.cancelCutoffMinutes <= 1440
-        && data.preBookingRequired is bool
+        && data.cancelCutoffMode in ['minutes', 'instant']
         && data.availabilityStatus in ['AVAILABLE', 'UNAVAILABLE', 'LIMITED']
         && isOptionalInt(data, 'limitedQtyRemaining', 0, 2000)
+        && (!('slotAvailability' in data) || (data.slotAvailability is map && data.slotAvailability.size() <= 48))
         && data.isVeg is bool
-        && isOptionalString(data, 'imageUrl', 500)
+        && data.imageKeyword is string && data.imageKeyword.size() >= 1 && data.imageKeyword.size() <= 120
+        && data.imageUrl is string && data.imageUrl.size() <= 500
         && isOptionalInt(data, 'calories', 0, 5000)
         && (!('allergens' in data) || (
           data.allergens is list
@@ -435,18 +447,19 @@ service cloud.firestore {
           'targetCollection', 'targetId', 'summary', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'actorId', 'actorRole', 'action',
+          'id', 'actorId', 'actorName', 'actorRole', 'action',
           'targetCollection', 'targetId', 'summary',
-          'beforeStatus', 'afterStatus', 'createdAt'
+          'beforeStatus', 'afterStatus', 'oldValue', 'newValue', 'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.actorId)
+        && isOptionalString(data, 'actorName', 80)
         && data.actorRole in ['student', 'staff', 'collector', 'admin', 'system']
         && data.action in [
           'ORDER_PLACED', 'ORDER_STATUS_CHANGED', 'ORDER_STATUS_UNDONE',
           'ORDER_CANCELLED', 'ORDER_EXPIRED', 'ITEM_CREATED', 'ITEM_UPDATED',
-          'ITEM_AVAILABILITY_CHANGED', 'SLOT_OPENED_CLOSED', 'WALKIN_RECORDED',
-          'STAFF_INVITE_CREATED', 'STAFF_INVITE_CLAIMED',
+          'ITEM_DELETED', 'ITEM_AVAILABILITY_CHANGED', 'SLOT_OPENED_CLOSED',
+          'WALKIN_RECORDED', 'STAFF_INVITE_CREATED', 'STAFF_INVITE_CLAIMED',
           'STAFF_ACCOUNT_CREATED', 'COLLECTOR_ACCOUNT_CREATED',
           'STUDENT_REGISTERED', 'USER_STATUS_CHANGED', 'WASTE_LOGGED'
         ]
@@ -455,6 +468,8 @@ service cloud.firestore {
         && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 400
         && isOptionalString(data, 'beforeStatus', 64)
         && isOptionalString(data, 'afterStatus', 64)
+        && isOptionalString(data, 'oldValue', 400)
+        && isOptionalString(data, 'newValue', 400)
         && data.createdAt is timestamp;
     }
 
@@ -725,12 +740,11 @@ service cloud.firestore {
         && (
           isAdmin()
           || (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'availabilityStatus', 'limitedQtyRemaining', 'updatedAt', 'updatedBy'
+            'availabilityStatus', 'limitedQtyRemaining', 'slotAvailability', 'updatedAt', 'updatedBy'
           ]))
         );
 
-      // Forward-only rule: never delete menu items referenced by historical orders
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
 
     // =========================================================================

@@ -4,6 +4,9 @@ export type UserRole = 'student' | 'staff' | 'collector' | 'admin';
 export type AccountStatus = 'ACTIVE' | 'BLOCKED' | 'SUSPENDED' | 'PENDING';
 export type CampusShift = 1 | 2;
 export type PrepType = 'A' | 'B' | 'C' | 'D';
+export type PreBookingType = 'no' | 'optional' | 'recommended' | 'required';
+export type CapacityMode = 'slot' | 'dailyLimit' | 'stock';
+export type CancelCutoffMode = 'minutes' | 'instant';
 export type AvailabilityStatus = 'AVAILABLE' | 'UNAVAILABLE' | 'LIMITED';
 export type OrderStatus =
   | 'PLACED'
@@ -13,6 +16,24 @@ export type OrderStatus =
   | 'PICKED_UP'
   | 'CANCELLED'
   | 'EXPIRED';
+
+export const MENU_CATEGORIES = [
+  'South Indian',
+  'Breakfast',
+  'Punjabi',
+  'Street Food',
+  'Meals',
+  'Snacks',
+  'Beverages',
+  'Instant',
+] as const;
+
+export type MenuCategory = (typeof MENU_CATEGORIES)[number];
+
+export interface SlotItemAvailability {
+  status: AvailabilityStatus;
+  limitedQtyRemaining?: number;
+}
 
 export interface UserDoc {
   uid: string;
@@ -76,6 +97,7 @@ export interface CollectorDoc {
 export interface AuditLogDoc {
   id: string;
   actorId: string;
+  actorName?: string;
   actorRole: UserRole | 'system';
   action: string;
   targetCollection: string;
@@ -83,6 +105,8 @@ export interface AuditLogDoc {
   summary: string;
   beforeStatus?: string;
   afterStatus?: string;
+  oldValue?: string;
+  newValue?: string;
   createdAt: Timestamp;
 }
 
@@ -92,21 +116,30 @@ export interface MenuItemDoc {
   nameHi: string;
   description?: string;
   descriptionHi?: string;
-  category: 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'BEVERAGES' | 'COMBO';
+  category: MenuCategory;
   price: number;
   prepType: PrepType;
+  preBookingType: PreBookingType;
+  preBookingRequired: boolean;
   batchSize: number;
   batchTimeMinutes: number;
   bufferMinutes: number;
   slotCapacity: number;
+  capacityMode: CapacityMode;
+  dailyLimit?: number;
   cancelCutoffMinutes: number;
-  preBookingRequired: boolean;
+  cancelCutoffMode: CancelCutoffMode;
   availabilityStatus: AvailabilityStatus;
   limitedQtyRemaining?: number;
+  slotAvailability?: Record<string, SlotItemAvailability>;
   isVeg: boolean;
-  imageUrl?: string;
+  imageKeyword: string;
+  imageUrl: string;
   calories?: number;
   allergens?: string[];
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  updatedBy?: string;
 }
 
 export interface TimeSlotDoc {

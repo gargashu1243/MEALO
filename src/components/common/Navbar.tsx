@@ -18,8 +18,17 @@ export function Navbar() {
   const { profile, authReady, logout } = useFirebase();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const menuHref =
+    profile?.role === 'student'
+      ? '/student/menu'
+      : profile?.role === 'staff'
+        ? '/staff/menu'
+        : profile?.role === 'admin'
+          ? '/admin/menu'
+          : '/#menu';
+
   const navItems = [
-    { href: '/#menu', label: t('menu') },
+    { href: menuHref, label: t('menu') },
     { href: '/#skip-queue', label: t('skipQueue') },
     { href: '/#pre-order', label: t('preOrder') },
     { href: '/#green-campus', label: t('greenCampus') },

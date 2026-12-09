@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { KeyRound, Loader2, LogOut, QrCode, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
@@ -103,8 +104,14 @@ export default function StaffPortalPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <Badge variant="success">{profile.status}</Badge>
+                  <Button asChild size="staff">
+                    <Link href="/staff/menu">
+                      <Utensils className="h-4 w-4" />
+                      <span>Menu Availability</span>
+                    </Link>
+                  </Button>
                   <Button
                     type="button"
                     variant="outline"
@@ -174,10 +181,14 @@ export default function StaffPortalPage() {
                 <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
                 <div>
                   <p className="font-heading text-base font-semibold">
-                    Kitchen Staff session active
+                    Kitchen Staff menu controls active
                   </p>
                   <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                    Touch-friendly order queue buttons (Accepted, Preparing, Ready, Handed Over), 30-second undo safeguard, QR handover scanner, and manual slot controls will activate here in the next phase.
+                    Toggle item availability (Available, Limited qty, Unavailable) globally or per 10-minute break slot from{' '}
+                    <Link href="/staff/menu" className="font-semibold text-[#2F9E44] hover:underline">
+                      Menu Availability
+                    </Link>
+                    . Touch-friendly order queue buttons, 30-second undo, and QR handover scanner unlock in the next phase.
                   </p>
                 </div>
               </div>

@@ -330,7 +330,7 @@ export function LandingPage() {
               </p>
             </div>
             <Link
-              href="/login"
+              href="/student/menu"
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2F9E44] hover:underline whitespace-nowrap"
             >
               <span>{tPopular('viewAll')}</span>
