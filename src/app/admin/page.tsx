@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   Bell,
   Clock,
+  Leaf,
   LogOut,
   Receipt,
   Shield,
@@ -17,6 +18,7 @@ import { Navbar } from '@/components/common/Navbar';
 import { AdminFinanceAndCancellationsPanel } from '@/components/admin/AdminFinanceAndCancellationsPanel';
 import { AdminNotificationsPanel } from '@/components/admin/AdminNotificationsPanel';
 import { AdminUsersPanel } from '@/components/admin/AdminUsersPanel';
+import { SustainabilityDashboard } from '@/components/sustainability/SustainabilityDashboard';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -25,7 +27,9 @@ import { getRoleHomePath } from '@/lib/domain/auth';
 export default function AdminPortalPage() {
   const router = useRouter();
   const { user, profile, authReady, logout } = useFirebase();
-  const [section, setSection] = useState<'users' | 'finance' | 'notifications'>('users');
+  const [section, setSection] = useState<
+    'users' | 'finance' | 'notifications' | 'sustainability'
+  >('users');
 
   useEffect(() => {
     if (!authReady) return;
@@ -63,7 +67,7 @@ export default function AdminPortalPage() {
                   Welcome, {profile.displayName}
                 </h1>
                 <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                  Signed in as {user?.email} · Manage Staff & Collector IDs, user access rules, and canteen menu catalog.
+                  Signed in as {user?.email} · Manage Staff &amp; Collector IDs, user access rules, canteen menu, and sustainability analytics.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -119,6 +123,14 @@ export default function AdminPortalPage() {
                 <Bell className="h-4 w-4" />
                 <span>Notifications &amp; Templates (EN/HI)</span>
               </Button>
+              <Button
+                type="button"
+                variant={section === 'sustainability' ? 'default' : 'outline'}
+                onClick={() => setSection('sustainability')}
+              >
+                <Leaf className="h-4 w-4" />
+                <span>Sustainability Analytics</span>
+              </Button>
             </div>
 
             {section === 'users' ? (
@@ -128,11 +140,13 @@ export default function AdminPortalPage() {
                 adminUid={profile.uid}
                 adminName={profile.displayName}
               />
-            ) : (
+            ) : section === 'notifications' ? (
               <AdminNotificationsPanel
                 adminUid={profile.uid}
                 adminName={profile.displayName}
               />
+            ) : (
+              <SustainabilityDashboard role="admin" />
             )}
           </div>
         )}

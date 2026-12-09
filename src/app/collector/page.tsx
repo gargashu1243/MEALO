@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Loader2, LogOut, Recycle } from 'lucide-react';
+import { BarChart3, KeyRound, Loader2, LogOut, Recycle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
@@ -104,8 +105,14 @@ export default function CollectorPortalPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <Badge variant="success">{profile.status}</Badge>
+                  <Link href="/sustainability">
+                    <Button type="button" variant="outline" size="staff">
+                      <BarChart3 className="h-4 w-4 text-[#2F9E44]" />
+                      <span>Eco Dashboard</span>
+                    </Button>
+                  </Link>
                   <Button
                     type="button"
                     variant="outline"

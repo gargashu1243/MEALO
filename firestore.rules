@@ -564,7 +564,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'date', 'slotId', 'mealPeriod', 'category', 'weightKg',
-          'wastewaterLitres', 'co2SavedKg', 'reason', 'notes', 'loggedBy',
+          'wastewaterLitres', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
+          'compostProducedKg', 'destination', 'binTankCode',
+          'co2SavedKg', 'reason', 'notes', 'loggedBy',
           'loggedByName', 'loggedByRole', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -574,6 +576,11 @@ service cloud.firestore {
         && data.category in ['PREP_WASTE', 'PLATE_WASTE', 'SURPLUS_DONATED', 'PACKAGING', 'SPOILAGE', 'OTHER']
         && (data.weightKg is int || data.weightKg is float) && data.weightKg >= 0 && data.weightKg <= 10000
         && (!('wastewaterLitres' in data) || ((data.wastewaterLitres is int || data.wastewaterLitres is float) && data.wastewaterLitres >= 0 && data.wastewaterLitres <= 50000))
+        && (!('wastewaterTreatedLitres' in data) || ((data.wastewaterTreatedLitres is int || data.wastewaterTreatedLitres is float) && data.wastewaterTreatedLitres >= 0 && data.wastewaterTreatedLitres <= 50000))
+        && (!('wastewaterReusedLitres' in data) || ((data.wastewaterReusedLitres is int || data.wastewaterReusedLitres is float) && data.wastewaterReusedLitres >= 0 && data.wastewaterReusedLitres <= 50000))
+        && (!('compostProducedKg' in data) || ((data.compostProducedKg is int || data.compostProducedKg is float) && data.compostProducedKg >= 0 && data.compostProducedKg <= 10000))
+        && (!('destination' in data) || data.destination in ['COMPOST', 'VERMICOMPOST', 'GARDEN'])
+        && isOptionalString(data, 'binTankCode', 64)
         && (data.co2SavedKg is int || data.co2SavedKg is float) && data.co2SavedKg >= 0 && data.co2SavedKg <= 50000
         && isOptionalString(data, 'reason', 240)
         && isOptionalString(data, 'notes', 400)
@@ -594,8 +601,11 @@ service cloud.firestore {
           'id', 'date', 'requestedBy', 'requestedByName', 'requestedByRole',
           'shift', 'estimatedFoodWasteKg', 'estimatedWastewaterLitres',
           'notes', 'status', 'assignedCollectorId', 'assignedCollectorName',
-          'collectedFoodWasteKg', 'collectedWastewaterLitres', 'weightVarianceKg',
-          'weightMismatchFlag', 'collectedAt', 'createdAt', 'updatedAt'
+          'binTankCode', 'destination', 'photoDataUrl',
+          'collectedFoodWasteKg', 'collectedWastewaterLitres',
+          'compostProducedKg', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
+          'weightVarianceKg', 'weightVariancePercent', 'weightMismatchFlag',
+          'receivedAt', 'collectedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -606,15 +616,53 @@ service cloud.firestore {
         && (data.estimatedFoodWasteKg is int || data.estimatedFoodWasteKg is float) && data.estimatedFoodWasteKg >= 0 && data.estimatedFoodWasteKg <= 10000
         && (data.estimatedWastewaterLitres is int || data.estimatedWastewaterLitres is float) && data.estimatedWastewaterLitres >= 0 && data.estimatedWastewaterLitres <= 50000
         && isOptionalString(data, 'notes', 400)
-        && data.status in ['PENDING', 'ASSIGNED', 'COLLECTED']
+        && data.status in ['PENDING', 'ASSIGNED', 'RECEIVED', 'COLLECTED']
         && (!('assignedCollectorId' in data) || isValidId(data.assignedCollectorId))
         && isOptionalString(data, 'assignedCollectorName', 80)
+        && isOptionalString(data, 'binTankCode', 64)
+        && (!('destination' in data) || data.destination in ['COMPOST', 'VERMICOMPOST', 'GARDEN'])
+        && (!('photoDataUrl' in data) || (
+          data.photoDataUrl is string
+          && data.photoDataUrl.size() <= 90000
+          && data.photoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        ))
         && (!('collectedFoodWasteKg' in data) || ((data.collectedFoodWasteKg is int || data.collectedFoodWasteKg is float) && data.collectedFoodWasteKg >= 0 && data.collectedFoodWasteKg <= 10000))
         && (!('collectedWastewaterLitres' in data) || ((data.collectedWastewaterLitres is int || data.collectedWastewaterLitres is float) && data.collectedWastewaterLitres >= 0 && data.collectedWastewaterLitres <= 50000))
+        && (!('compostProducedKg' in data) || ((data.compostProducedKg is int || data.compostProducedKg is float) && data.compostProducedKg >= 0 && data.compostProducedKg <= 10000))
+        && (!('wastewaterTreatedLitres' in data) || ((data.wastewaterTreatedLitres is int || data.wastewaterTreatedLitres is float) && data.wastewaterTreatedLitres >= 0 && data.wastewaterTreatedLitres <= 50000))
+        && (!('wastewaterReusedLitres' in data) || ((data.wastewaterReusedLitres is int || data.wastewaterReusedLitres is float) && data.wastewaterReusedLitres >= 0 && data.wastewaterReusedLitres <= 50000))
         && (!('weightVarianceKg' in data) || ((data.weightVarianceKg is int || data.weightVarianceKg is float) && data.weightVarianceKg >= 0 && data.weightVarianceKg <= 10000))
+        && (!('weightVariancePercent' in data) || ((data.weightVariancePercent is int || data.weightVariancePercent is float) && data.weightVariancePercent >= 0 && data.weightVariancePercent <= 100000))
         && isOptionalBool(data, 'weightMismatchFlag')
+        && isOptionalTimestamp(data, 'receivedAt')
         && isOptionalTimestamp(data, 'collectedAt')
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyEcoSummary(data) {
+      return data.keys().hasAll([
+          'date', 'totalWasteKg', 'compostProducedKg', 'vermicompostKg', 'gardenMulchKg',
+          'wastewaterCollectedLitres', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
+          'surplusDonatedKg', 'co2SavedKg', 'totalOrdersCompleted', 'zeroWasteBonusCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'totalWasteKg', 'compostProducedKg', 'vermicompostKg', 'gardenMulchKg',
+          'wastewaterCollectedLitres', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
+          'surplusDonatedKg', 'co2SavedKg', 'totalOrdersCompleted', 'zeroWasteBonusCount', 'updatedAt'
+        ])
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (data.totalWasteKg is int || data.totalWasteKg is float) && data.totalWasteKg >= 0 && data.totalWasteKg <= 1000000
+        && (data.compostProducedKg is int || data.compostProducedKg is float) && data.compostProducedKg >= 0 && data.compostProducedKg <= 1000000
+        && (data.vermicompostKg is int || data.vermicompostKg is float) && data.vermicompostKg >= 0 && data.vermicompostKg <= 1000000
+        && (data.gardenMulchKg is int || data.gardenMulchKg is float) && data.gardenMulchKg >= 0 && data.gardenMulchKg <= 1000000
+        && (data.wastewaterCollectedLitres is int || data.wastewaterCollectedLitres is float) && data.wastewaterCollectedLitres >= 0 && data.wastewaterCollectedLitres <= 10000000
+        && (data.wastewaterTreatedLitres is int || data.wastewaterTreatedLitres is float) && data.wastewaterTreatedLitres >= 0 && data.wastewaterTreatedLitres <= 10000000
+        && (data.wastewaterReusedLitres is int || data.wastewaterReusedLitres is float) && data.wastewaterReusedLitres >= 0 && data.wastewaterReusedLitres <= 10000000
+        && (data.surplusDonatedKg is int || data.surplusDonatedKg is float) && data.surplusDonatedKg >= 0 && data.surplusDonatedKg <= 1000000
+        && (data.co2SavedKg is int || data.co2SavedKg is float) && data.co2SavedKg >= 0 && data.co2SavedKg <= 1000000
+        && data.totalOrdersCompleted is int && data.totalOrdersCompleted >= 0 && data.totalOrdersCompleted <= 10000000
+        && data.zeroWasteBonusCount is int && data.zeroWasteBonusCount >= 0 && data.zeroWasteBonusCount <= 10000000
         && data.updatedAt is timestamp;
     }
 
@@ -954,7 +1002,7 @@ service cloud.firestore {
     // 1B. ROLE COLLECTIONS: STUDENTS, STAFF, COLLECTORS (PII Protected)
     // =========================================================================
     match /students/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isStaff());
       allow list: if isAdmin() && resource.data.uid is string;
 
       allow create: if isSignedIn()
@@ -979,6 +1027,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
+          || (isStaff()
+            && incoming().status == existing().status
+            && incoming().ecoPoints > existing().ecoPoints
+            && incoming().ecoPoints <= existing().ecoPoints + 25
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ecoPoints', 'updatedAt']))
           || (isOwner(userId)
             && isActiveUser()
             && incoming().status == existing().status
@@ -1516,10 +1569,14 @@ service cloud.firestore {
         && incoming().requestedBy == existing().requestedBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (!(existing().status in ['RECEIVED', 'COLLECTED']) || isAdmin())
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'assignedCollectorId', 'assignedCollectorName',
+          'binTankCode', 'destination', 'photoDataUrl',
           'collectedFoodWasteKg', 'collectedWastewaterLitres',
-          'weightVarianceKg', 'weightMismatchFlag', 'collectedAt', 'notes', 'updatedAt'
+          'compostProducedKg', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
+          'weightVarianceKg', 'weightVariancePercent', 'weightMismatchFlag',
+          'receivedAt', 'collectedAt', 'notes', 'updatedAt'
         ]);
 
       allow delete: if isAdmin();
@@ -1528,8 +1585,14 @@ service cloud.firestore {
     match /daily_eco_summaries/{dateId} {
       allow get: if isValidId(dateId) && isSignedIn();
       allow list: if isSignedIn() && resource.data.date is string;
-      // Aggregated exclusively by Cloud Functions
-      allow create, update, delete: if false;
+
+      allow create, update: if (isStaff() || isCollector() || isAdmin())
+        && isValidId(dateId)
+        && isValidDailyEcoSummary(incoming())
+        && incoming().date == dateId
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
     }
 
     // =========================================================================

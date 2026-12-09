@@ -544,40 +544,72 @@ export function StaffWastePanel({
               No waste pickup requests dispatched yet.
             </p>
           ) : (
-            <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-              {pickupRequests.map((req) => (
-                <div
-                  key={req.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold">
-                        {req.id}
-                      </span>
-                      <Badge
-                        variant={
-                          req.status === 'COLLECTED'
-                            ? 'success'
-                            : req.status === 'ASSIGNED'
-                              ? 'info'
-                              : 'warning'
-                        }
-                      >
-                        {req.status}
-                      </Badge>
+            <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+              {pickupRequests.map((req) => {
+                const isDone =
+                  req.status === 'RECEIVED' || req.status === 'COLLECTED';
+                return (
+                  <div
+                    key={req.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold">
+                          {req.id}
+                        </span>
+                        <Badge
+                          variant={
+                            isDone
+                              ? 'success'
+                              : req.status === 'ASSIGNED'
+                                ? 'info'
+                                : 'warning'
+                          }
+                        >
+                          {req.status}
+                        </Badge>
+                        {req.destination && (
+                          <Badge variant="neutral">{req.destination}</Badge>
+                        )}
+                        {req.weightMismatchFlag && (
+                          <Badge variant="danger">
+                            &gt;10% Mismatch ({req.weightVariancePercent ?? 0}%)
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold tabular-nums">
+                        Est: {req.estimatedFoodWasteKg} kg ·{' '}
+                        {req.estimatedWastewaterLitres} L
+                        {isDone
+                          ? ` -> Actual: ${req.collectedFoodWasteKg ?? 0} kg · ${req.collectedWastewaterLitres ?? 0} L`
+                          : ''}
+                      </p>
+                      <p className="text-xs text-[var(--mealo-muted)]">
+                        Shift {req.shift} · {req.date} · By {req.requestedByName}
+                        {req.binTankCode ? ` · Bin/Tank ${req.binTankCode}` : ''}
+                        {req.assignedCollectorName
+                          ? ` · Confirmed by ${req.assignedCollectorName}`
+                          : ''}
+                        {req.notes ? ` · ${req.notes}` : ''}
+                      </p>
+                      {isDone && (
+                        <p className="text-xs font-semibold text-[#2F9E44] tabular-nums">
+                          {req.compostProducedKg ?? 0} kg compost ·{' '}
+                          {req.wastewaterReusedLitres ?? 0} L water reused
+                        </p>
+                      )}
                     </div>
-                    <p className="text-sm font-semibold">
-                      {req.estimatedFoodWasteKg} kg waste ·{' '}
-                      {req.estimatedWastewaterLitres} L wastewater
-                    </p>
-                    <p className="text-xs text-[var(--mealo-muted)]">
-                      Shift {req.shift} · {req.date} · By {req.requestedByName}
-                      {req.notes ? ` · ${req.notes}` : ''}
-                    </p>
+                    {req.photoDataUrl && (
+                      <img
+                        src={req.photoDataUrl}
+                        alt={`Collector proof for ${req.id}`}
+                        className="h-14 w-16 shrink-0 rounded-lg border border-[var(--mealo-border)] object-cover"
+                      />
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>

@@ -389,8 +389,8 @@ export interface WeightMismatchResult {
 }
 
 /**
- * Flags a waste weight mismatch when absolute difference >= 1.5 kg
- * AND relative variance >= 20% (or estimated was 0 and collected >= 1.5 kg).
+ * Flags a waste weight mismatch when collector weight differs from
+ * staff estimate by more than 10% (> 10%), or > 0 kg when staff entered 0.
  */
 export function evaluateWasteWeightMismatch(params: {
   estimatedKg: number;
@@ -401,13 +401,12 @@ export function evaluateWasteWeightMismatch(params: {
   const diff = Number(Math.abs(col - est).toFixed(2));
   const pct =
     est > 0
-      ? Math.round((diff / est) * 100)
+      ? Number(((diff / est) * 100).toFixed(1))
       : col > 0
         ? 100
         : 0;
 
-  const isMismatch =
-    (diff >= 1.5 && pct >= 20) || (est === 0 && col >= 1.5);
+  const isMismatch = est > 0 ? diff > est * 0.1 : col > 0;
 
   return {
     isMismatch,

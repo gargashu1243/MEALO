@@ -7,6 +7,7 @@ import { Clock, GraduationCap, LogOut, QrCode, Utensils, Wallet } from 'lucide-r
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { NotificationPreferencesPanel } from '@/components/common/NotificationPreferencesPanel';
+import { StudentGreenImpactCard } from '@/components/student/StudentGreenImpactCard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -211,6 +212,11 @@ export default function StudentPortalPage() {
                 </Button>
               </div>
             </Card>
+
+            <StudentGreenImpactCard
+              uid={profile.uid}
+              storedEcoPoints={studentDoc?.ecoPoints ?? 0}
+            />
 
             <NotificationPreferencesPanel uid={profile.uid} role="student" />
           </div>

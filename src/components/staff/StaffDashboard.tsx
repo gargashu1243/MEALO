@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
+  BarChart3,
   Clock,
   KeyRound,
   LayoutGrid,
@@ -194,6 +195,12 @@ export function StaffDashboard({
               <Link href="/display" target="_blank">
                 <Monitor className="h-5 w-5 text-[#2F9E44]" />
                 <span>Counter Display</span>
+              </Link>
+            </Button>
+            <Button asChild variant="outline" size="staff">
+              <Link href="/sustainability">
+                <BarChart3 className="h-5 w-5 text-[#FF8A3D]" />
+                <span>Eco Dashboard</span>
               </Link>
             </Button>
             <Button

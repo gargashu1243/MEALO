@@ -388,6 +388,7 @@ export type WasteCategory =
   | 'PACKAGING'
   | 'SPOILAGE'
   | 'OTHER';
+export type WasteDestinationType = 'COMPOST' | 'VERMICOMPOST' | 'GARDEN';
 
 export interface WasteLogDoc {
   id: string;
@@ -397,6 +398,11 @@ export interface WasteLogDoc {
   category: WasteCategory;
   weightKg: number;
   wastewaterLitres?: number;
+  wastewaterTreatedLitres?: number;
+  wastewaterReusedLitres?: number;
+  compostProducedKg?: number;
+  destination?: WasteDestinationType;
+  binTankCode?: string;
   co2SavedKg: number;
   reason?: string;
   notes?: string;
@@ -407,7 +413,7 @@ export interface WasteLogDoc {
   updatedAt: Timestamp;
 }
 
-export type WastePickupStatus = 'PENDING' | 'ASSIGNED' | 'COLLECTED';
+export type WastePickupStatus = 'PENDING' | 'ASSIGNED' | 'RECEIVED' | 'COLLECTED';
 
 export interface WastePickupRequestDoc {
   id: string;
@@ -422,12 +428,36 @@ export interface WastePickupRequestDoc {
   status: WastePickupStatus;
   assignedCollectorId?: string;
   assignedCollectorName?: string;
+  binTankCode?: string;
+  destination?: WasteDestinationType;
+  photoDataUrl?: string;
   collectedFoodWasteKg?: number;
   collectedWastewaterLitres?: number;
+  compostProducedKg?: number;
+  wastewaterTreatedLitres?: number;
+  wastewaterReusedLitres?: number;
   weightVarianceKg?: number;
+  weightVariancePercent?: number;
   weightMismatchFlag?: boolean;
+  receivedAt?: Timestamp;
   collectedAt?: Timestamp;
   createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface DailyEcoSummaryDoc {
+  date: string;
+  totalWasteKg: number;
+  compostProducedKg: number;
+  vermicompostKg: number;
+  gardenMulchKg: number;
+  wastewaterCollectedLitres: number;
+  wastewaterTreatedLitres: number;
+  wastewaterReusedLitres: number;
+  surplusDonatedKg: number;
+  co2SavedKg: number;
+  totalOrdersCompleted: number;
+  zeroWasteBonusCount: number;
   updatedAt: Timestamp;
 }
 

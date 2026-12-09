@@ -1016,6 +1016,23 @@
         "wastewaterLitres": {
           "type": "number"
         },
+        "wastewaterTreatedLitres": {
+          "type": "number"
+        },
+        "wastewaterReusedLitres": {
+          "type": "number"
+        },
+        "compostProducedKg": {
+          "type": "number"
+        },
+        "destination": {
+          "type": "string",
+          "enum": ["COMPOST", "VERMICOMPOST", "GARDEN"]
+        },
+        "binTankCode": {
+          "type": "string",
+          "maxLength": 64
+        },
         "co2SavedKg": {
           "type": "number"
         },
@@ -1075,6 +1092,24 @@
         "totalWasteKg": {
           "type": "number"
         },
+        "compostProducedKg": {
+          "type": "number"
+        },
+        "vermicompostKg": {
+          "type": "number"
+        },
+        "gardenMulchKg": {
+          "type": "number"
+        },
+        "wastewaterCollectedLitres": {
+          "type": "number"
+        },
+        "wastewaterTreatedLitres": {
+          "type": "number"
+        },
+        "wastewaterReusedLitres": {
+          "type": "number"
+        },
         "surplusDonatedKg": {
           "type": "number"
         },
@@ -1095,6 +1130,12 @@
       "required": [
         "date",
         "totalWasteKg",
+        "compostProducedKg",
+        "vermicompostKg",
+        "gardenMulchKg",
+        "wastewaterCollectedLitres",
+        "wastewaterTreatedLitres",
+        "wastewaterReusedLitres",
         "surplusDonatedKg",
         "co2SavedKg",
         "totalOrdersCompleted",
@@ -1449,7 +1490,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["PENDING", "ASSIGNED", "COLLECTED"]
+          "enum": ["PENDING", "ASSIGNED", "RECEIVED", "COLLECTED"]
         },
         "assignedCollectorId": {
           "type": "string",
@@ -1459,17 +1500,45 @@
           "type": "string",
           "maxLength": 80
         },
+        "binTankCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "destination": {
+          "type": "string",
+          "enum": ["COMPOST", "VERMICOMPOST", "GARDEN"]
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "maxLength": 90000
+        },
         "collectedFoodWasteKg": {
           "type": "number"
         },
         "collectedWastewaterLitres": {
           "type": "number"
         },
+        "compostProducedKg": {
+          "type": "number"
+        },
+        "wastewaterTreatedLitres": {
+          "type": "number"
+        },
+        "wastewaterReusedLitres": {
+          "type": "number"
+        },
         "weightVarianceKg": {
+          "type": "number"
+        },
+        "weightVariancePercent": {
           "type": "number"
         },
         "weightMismatchFlag": {
           "type": "boolean"
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "collectedAt": {
           "type": "string",

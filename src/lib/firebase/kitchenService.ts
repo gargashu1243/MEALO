@@ -25,19 +25,23 @@ import {
 import {
   calculateSlotAllocation,
   getCapacityAlertLevel,
+  getLocalDateKey,
   parseSlotDateTimeMs,
   type CampusShiftNum,
   type MaterializedSlot,
 } from '@/lib/domain/slots';
+import { mergeDailyEcoSummaryData } from '@/lib/firebase/wasteService';
 import {
   emitNotificationEvent,
   syncCounterDisplayToken,
 } from '@/lib/firebase/notificationService';
 import type {
+  DailyEcoSummaryDoc,
   OrderDoc,
   OrderItemSnapshot,
   OrderStatus,
   QueueStateDoc,
+  StudentDoc,
   TimeSlotDoc,
   UserRole,
 } from '@/types/firestore';
@@ -118,6 +122,21 @@ export async function staffTransitionOrder(params: {
           ? await tx.get(queueRef)
           : null;
 
+      const todayKey = getLocalDateKey();
+      const summaryRef = doc(db, 'daily_eco_summaries', todayKey);
+      const studentRef =
+        nextStatus === 'PICKED_UP' && live.orderChannel !== 'WALK_IN'
+          ? doc(db, 'students', live.userId)
+          : null;
+
+      const [summarySnap, studentSnap] =
+        nextStatus === 'PICKED_UP'
+          ? await Promise.all([
+              tx.get(summaryRef),
+              studentRef ? tx.get(studentRef) : Promise.resolve(null),
+            ])
+          : [null, null];
+
       // 29s client target ensures request.time + 35s rule margin absorbs minor clock skew
       const undoDeadline = Timestamp.fromMillis(Date.now() + 29_000);
       const patch: Record<string, unknown> = {
@@ -155,6 +174,30 @@ export async function staffTransitionOrder(params: {
             updatedAt: serverTimestamp(),
           });
         }
+      }
+
+      if (nextStatus === 'PICKED_UP') {
+        if (studentRef && studentSnap && studentSnap.exists()) {
+          const stData = studentSnap.data() as StudentDoc;
+          const bonusPoints = live.mode === 'PRE_ORDER' ? 10 : 5;
+          tx.update(studentRef, {
+            ecoPoints: (stData.ecoPoints ?? 0) + bonusPoints,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const existingSummary =
+          summarySnap && summarySnap.exists()
+            ? (summarySnap.data() as DailyEcoSummaryDoc)
+            : undefined;
+        tx.set(
+          summaryRef,
+          mergeDailyEcoSummaryData(todayKey, existingSummary, {
+            totalOrdersCompleted: 1,
+            zeroWasteBonusCount: live.mode === 'PRE_ORDER' ? 1 : 0,
+            co2SavedKg: live.mode === 'PRE_ORDER' ? 0.3 : 0,
+          })
+        );
       }
 
       tx.set(auditRef, {
