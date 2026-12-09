@@ -1,0 +1,942 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // PILLAR 1 & PHASE 4: GLOBAL DEFAULT-DENY SAFETY NET
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: HARDENED PRIMITIVES & ROLE LOOKUP HELPERS
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && userExists(request.auth.uid)
+        && getUserData(request.auth.uid).status == 'ACTIVE';
+    }
+
+    function hasRole(role) {
+      return isActiveUser() && getUserData(request.auth.uid).role == role;
+    }
+
+    function isAdmin() {
+      return (isVerifiedUser()
+        && request.auth.token.email == 'gargashu148@gmail.com')
+        || hasRole('admin')
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isStaff() {
+      return hasRole('staff');
+    }
+
+    function isCollector() {
+      return hasRole('collector');
+    }
+
+    function isStudent() {
+      return hasRole('student');
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
+    // =========================================================================
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'role', 'displayName', 'status', 'preferredLang', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'role', 'displayName', 'status', 'preferredLang',
+          'staffCode', 'collectorCode', 'collegeId', 'shift', 'department',
+          'avatarUrl', 'ecoPoints', 'mustChangePassword', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.role in ['student', 'staff', 'collector', 'admin']
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.status in ['ACTIVE', 'BLOCKED', 'SUSPENDED', 'PENDING']
+        && data.preferredLang in ['en', 'hi']
+        && isOptionalString(data, 'staffCode', 32)
+        && isOptionalString(data, 'collectorCode', 32)
+        && isOptionalString(data, 'collegeId', 32)
+        && (!('shift' in data) || (data.shift is int && (data.shift == 1 || data.shift == 2)))
+        && isOptionalString(data, 'department', 64)
+        && isOptionalString(data, 'avatarUrl', 500)
+        && isOptionalInt(data, 'ecoPoints', 0, 10000000)
+        && isOptionalBool(data, 'mustChangePassword')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'fcmTokens', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'collegeId', 'phone', 'fcmTokens', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && isOptionalString(data, 'collegeId', 32)
+        && isOptionalString(data, 'phone', 20)
+        && data.fcmTokens is list
+        && data.fcmTokens.size() <= 10
+        && (data.fcmTokens.size() == 0 || (data.fcmTokens[0] is string && data.fcmTokens[0].size() <= 512))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'collegeId', 'email', 'shift', 'phone',
+          'status', 'ecoPoints', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'collegeId', 'email', 'shift', 'phone',
+          'status', 'ecoPoints', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.collegeId is string && data.collegeId.size() >= 3 && data.collegeId.size() <= 32 && data.collegeId.matches('^[A-Za-z0-9\\-_]+$')
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && data.shift is int && (data.shift == 1 || data.shift == 2)
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20
+        && data.status in ['ACTIVE', 'BLOCKED']
+        && data.ecoPoints is int && data.ecoPoints >= 0 && data.ecoPoints <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll([
+          'uid', 'staffId', 'name', 'email', 'department', 'shift',
+          'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'staffId', 'name', 'email', 'department', 'shift',
+          'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.staffId is string && data.staffId.size() >= 3 && data.staffId.size() <= 32 && data.staffId.matches('^[A-Z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 64
+        && data.shift is int && (data.shift == 1 || data.shift == 2)
+        && data.status in ['ACTIVE', 'BLOCKED']
+        && data.mustChangePassword is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCollector(data) {
+      return data.keys().hasAll([
+          'uid', 'collectorId', 'name', 'email', 'zone', 'shift',
+          'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'collectorId', 'name', 'email', 'zone', 'shift',
+          'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.collectorId is string && data.collectorId.size() >= 3 && data.collectorId.size() <= 32 && data.collectorId.matches('^[A-Z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && data.zone is string && data.zone.size() >= 2 && data.zone.size() <= 64
+        && data.shift is int && (data.shift == 1 || data.shift == 2)
+        && data.status in ['ACTIVE', 'BLOCKED']
+        && data.mustChangePassword is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'role', 'email', 'fullName', 'department',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'role', 'email', 'fullName', 'department',
+          'status', 'createdBy', 'claimedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.role in ['staff', 'collector']
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 64
+        && data.status in ['PENDING', 'CLAIMED', 'REVOKED']
+        && isValidId(data.createdBy)
+        && (!('claimedByUid' in data) || isValidId(data.claimedByUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'nameHi', 'category', 'price', 'prepType',
+          'batchSize', 'batchTimeMinutes', 'bufferMinutes', 'slotCapacity',
+          'cancelCutoffMinutes', 'preBookingRequired', 'availabilityStatus',
+          'isVeg', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'nameHi', 'description', 'descriptionHi', 'category',
+          'price', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes',
+          'slotCapacity', 'cancelCutoffMinutes', 'preBookingRequired',
+          'availabilityStatus', 'limitedQtyRemaining', 'isVeg', 'imageUrl',
+          'calories', 'allergens', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.nameHi is string && data.nameHi.size() >= 2 && data.nameHi.size() <= 120
+        && isOptionalString(data, 'description', 500)
+        && isOptionalString(data, 'descriptionHi', 500)
+        && data.category in ['BREAKFAST', 'LUNCH', 'SNACKS', 'BEVERAGES', 'COMBO']
+        && (data.price is int || data.price is float) && data.price >= 0 && data.price <= 10000
+        && data.prepType in ['A', 'B', 'C', 'D']
+        && data.batchSize is int && data.batchSize >= 1 && data.batchSize <= 500
+        && data.batchTimeMinutes is int && data.batchTimeMinutes >= 0 && data.batchTimeMinutes <= 240
+        && data.bufferMinutes is int && data.bufferMinutes >= 0 && data.bufferMinutes <= 120
+        && data.slotCapacity is int && data.slotCapacity >= 1 && data.slotCapacity <= 2000
+        && data.cancelCutoffMinutes is int && data.cancelCutoffMinutes >= 0 && data.cancelCutoffMinutes <= 1440
+        && data.preBookingRequired is bool
+        && data.availabilityStatus in ['AVAILABLE', 'UNAVAILABLE', 'LIMITED']
+        && isOptionalInt(data, 'limitedQtyRemaining', 0, 2000)
+        && data.isVeg is bool
+        && isOptionalString(data, 'imageUrl', 500)
+        && isOptionalInt(data, 'calories', 0, 5000)
+        && (!('allergens' in data) || (
+          data.allergens is list
+          && data.allergens.size() <= 10
+          && (data.allergens.size() == 0 || (data.allergens[0] is string && data.allergens[0].size() <= 40))
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedBy);
+    }
+
+    function isValidTimeSlot(data) {
+      return data.keys().hasAll([
+          'id', 'date', 'startTime', 'endTime', 'startTimestamp', 'endTimestamp',
+          'totalCapacity', 'walkInReserveCount', 'onlineCapacity',
+          'bookedCount', 'walkInCount', 'status', 'alertLevel', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'id', 'date', 'startTime', 'endTime', 'startTimestamp', 'endTimestamp',
+          'totalCapacity', 'walkInReserveCount', 'onlineCapacity',
+          'bookedCount', 'walkInCount', 'status', 'alertLevel', 'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.id)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^\\d{2}:\\d{2}$')
+        && data.startTimestamp is timestamp
+        && data.endTimestamp is timestamp
+        && data.totalCapacity is int && data.totalCapacity >= 1 && data.totalCapacity <= 5000
+        && data.walkInReserveCount is int && data.walkInReserveCount >= 0
+        && data.onlineCapacity is int && data.onlineCapacity >= 0
+        && (data.walkInReserveCount + data.onlineCapacity) == data.totalCapacity
+        && (data.walkInReserveCount * 5) >= data.totalCapacity
+        && data.bookedCount is int && data.bookedCount >= 0 && data.bookedCount <= 5000
+        && data.walkInCount is int && data.walkInCount >= 0 && data.walkInCount <= 5000
+        && data.status in ['OPEN', 'CLOSED']
+        && data.alertLevel in ['NORMAL', 'WARNING_80', 'FULL_100']
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedBy);
+    }
+
+    function sameOptionalField(inc, ext, field) {
+      return (!(field in inc) && !(field in ext))
+        || ((field in inc) && (field in ext) && inc[field] == ext[field]);
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'studentName', 'tokenNumber', 'qrToken',
+          'mode', 'items', 'totalAmount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'studentName', 'tokenNumber', 'qrToken',
+          'mode', 'items', 'totalAmount', 'status',
+          'slotId', 'slotStartTime', 'slotEndTime', 'kitchenStartTime',
+          'etaMinMinutes', 'etaMaxMinutes',
+          'createdAt', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
+          'pickedUpAt', 'expiresAt', 'cancelledAt', 'expiredAt',
+          'previousStatus', 'undoDeadlineAt', 'lastStatusChangedBy',
+          'cancelledBy', 'cancelReason'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80
+        && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24 && data.tokenNumber.matches('^[A-Z0-9\\-]+$')
+        && data.qrToken is string && data.qrToken.size() >= 8 && data.qrToken.size() <= 256
+        && data.mode in ['INSTANT', 'PRE_ORDER']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+        && data.items[0] is map
+        && data.items[0].keys().hasAll(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
+        && isValidId(data.items[0].itemId)
+        && data.items[0].qty is int && data.items[0].qty >= 1 && data.items[0].qty <= 100
+        && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 100000
+        && data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED']
+        && isOptionalString(data, 'slotId', 128)
+        && isOptionalTimestamp(data, 'slotStartTime')
+        && isOptionalTimestamp(data, 'slotEndTime')
+        && isOptionalTimestamp(data, 'kitchenStartTime')
+        && isOptionalInt(data, 'etaMinMinutes', 0, 1440)
+        && isOptionalInt(data, 'etaMaxMinutes', 0, 1440)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isOptionalTimestamp(data, 'acceptedAt')
+        && isOptionalTimestamp(data, 'preparingAt')
+        && isOptionalTimestamp(data, 'readyAt')
+        && isOptionalTimestamp(data, 'pickedUpAt')
+        && isOptionalTimestamp(data, 'expiresAt')
+        && isOptionalTimestamp(data, 'cancelledAt')
+        && isOptionalTimestamp(data, 'expiredAt')
+        && (!('previousStatus' in data) || data.previousStatus in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY'])
+        && isOptionalTimestamp(data, 'undoDeadlineAt')
+        && (!('lastStatusChangedBy' in data) || isValidId(data.lastStatusChangedBy))
+        && (!('cancelledBy' in data) || isValidId(data.cancelledBy))
+        && isOptionalString(data, 'cancelReason', 240);
+    }
+
+    function orderImmutableFieldsUnchanged(inc, ext) {
+      return inc.id == ext.id
+        && inc.userId == ext.userId
+        && inc.studentName == ext.studentName
+        && inc.tokenNumber == ext.tokenNumber
+        && inc.qrToken == ext.qrToken
+        && inc.mode == ext.mode
+        && inc.items == ext.items
+        && inc.totalAmount == ext.totalAmount
+        && inc.createdAt == ext.createdAt
+        && sameOptionalField(inc, ext, 'slotId')
+        && sameOptionalField(inc, ext, 'slotStartTime')
+        && sameOptionalField(inc, ext, 'slotEndTime')
+        && sameOptionalField(inc, ext, 'kitchenStartTime')
+        && sameOptionalField(inc, ext, 'etaMinMinutes')
+        && sameOptionalField(inc, ext, 'etaMaxMinutes');
+    }
+
+    function isValidForwardTransition(fromStatus, toStatus) {
+      return (fromStatus == 'PLACED' && toStatus in ['ACCEPTED', 'CANCELLED'])
+        || (fromStatus == 'ACCEPTED' && toStatus in ['PREPARING', 'CANCELLED'])
+        || (fromStatus == 'PREPARING' && toStatus == 'READY')
+        || (fromStatus == 'READY' && toStatus in ['PICKED_UP', 'EXPIRED']);
+    }
+
+    function isValidStaffUndo(inc, ext) {
+      return ext.status in ['ACCEPTED', 'PREPARING', 'READY', 'PICKED_UP']
+        && ('previousStatus' in ext)
+        && ext.previousStatus in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY']
+        && inc.status == ext.previousStatus
+        && ('undoDeadlineAt' in ext)
+        && ext.undoDeadlineAt is timestamp
+        && request.time <= ext.undoDeadlineAt
+        && !('undoDeadlineAt' in inc)
+        && !('previousStatus' in inc)
+        && isValidForwardTransition(inc.status, ext.status);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'orderId', 'tokenNumber', 'status',
+          'titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'isRead', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'orderId', 'tokenNumber', 'status',
+          'titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'isRead', 'readAt', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isValidId(data.orderId)
+        && data.tokenNumber is string && data.tokenNumber.size() <= 24
+        && data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED']
+        && data.titleEn is string && data.titleEn.size() <= 120
+        && data.titleHi is string && data.titleHi.size() <= 120
+        && data.bodyEn is string && data.bodyEn.size() <= 300
+        && data.bodyHi is string && data.bodyHi.size() <= 300
+        && data.isRead is bool
+        && isOptionalTimestamp(data, 'readAt')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWasteLog(data) {
+      return data.keys().hasAll([
+          'id', 'date', 'mealPeriod', 'category', 'weightKg',
+          'co2SavedKg', 'loggedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'date', 'slotId', 'mealPeriod', 'category', 'weightKg',
+          'co2SavedKg', 'notes', 'loggedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isOptionalString(data, 'slotId', 128)
+        && data.mealPeriod in ['BREAKFAST', 'LUNCH', 'SNACKS', 'DINNER']
+        && data.category in ['PREP_WASTE', 'PLATE_WASTE', 'SURPLUS_DONATED', 'PACKAGING']
+        && (data.weightKg is int || data.weightKg is float) && data.weightKg >= 0 && data.weightKg <= 10000
+        && (data.co2SavedKg is int || data.co2SavedKg is float) && data.co2SavedKg >= 0 && data.co2SavedKg <= 50000
+        && isOptionalString(data, 'notes', 400)
+        && isValidId(data.loggedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'actorId', 'actorRole', 'action',
+          'targetCollection', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'actorId', 'actorRole', 'action',
+          'targetCollection', 'targetId', 'summary',
+          'beforeStatus', 'afterStatus', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.actorId)
+        && data.actorRole in ['student', 'staff', 'collector', 'admin', 'system']
+        && data.action in [
+          'ORDER_PLACED', 'ORDER_STATUS_CHANGED', 'ORDER_STATUS_UNDONE',
+          'ORDER_CANCELLED', 'ORDER_EXPIRED', 'ITEM_CREATED', 'ITEM_UPDATED',
+          'ITEM_AVAILABILITY_CHANGED', 'SLOT_OPENED_CLOSED', 'WALKIN_RECORDED',
+          'STAFF_INVITE_CREATED', 'STAFF_INVITE_CLAIMED',
+          'STAFF_ACCOUNT_CREATED', 'COLLECTOR_ACCOUNT_CREATED',
+          'STUDENT_REGISTERED', 'USER_STATUS_CHANGED', 'WASTE_LOGGED'
+        ]
+        && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 64
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 400
+        && isOptionalString(data, 'beforeStatus', 64)
+        && isOptionalString(data, 'afterStatus', 64)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCanteenSettings(data) {
+      return data.keys().hasAll([
+          'id', 'slotIntervalMinutes', 'walkInReservePercent',
+          'readyExpiryMinutes', 'staffUndoSeconds',
+          'alertThreshold80', 'alertThreshold100', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'slotIntervalMinutes', 'walkInReservePercent',
+          'readyExpiryMinutes', 'staffUndoSeconds',
+          'alertThreshold80', 'alertThreshold100', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.slotIntervalMinutes is int && data.slotIntervalMinutes == 10
+        && data.walkInReservePercent is int && data.walkInReservePercent == 20
+        && data.readyExpiryMinutes is int && data.readyExpiryMinutes == 20
+        && data.staffUndoSeconds is int && data.staffUndoSeconds == 30
+        && (data.alertThreshold80 is float || data.alertThreshold80 is int)
+        && (data.alertThreshold100 is float || data.alertThreshold100 is int)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 1. USERS (Role & Non-PII Metadata) + PRIVATE PII SUBCOLLECTION
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isStaff());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      // Student self-registration (locked to role='student') OR Admin provisioning
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().uid == request.auth.uid
+            && incoming().role == 'student'
+            && incoming().status == 'ACTIVE'
+            && !('staffCode' in incoming())
+            && !('collectorCode' in incoming())
+            && !('ecoPoints' in incoming())
+            && !('mustChangePassword' in incoming()))
+          ||
+          (isAdmin() && incoming().uid == userId)
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isOwner(userId)
+            && isActiveUser()
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLang', 'avatarUrl', 'mustChangePassword', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // Strictly isolated PII subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.uid == userId;
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(docId)
+          && (isOwner(userId) || isAdmin())
+          && isValidPrivateProfile(incoming(), userId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(docId)
+          && (isOwner(userId) || isAdmin())
+          && isValidPrivateProfile(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fcmTokens', 'updatedAt'])
+          );
+
+        allow delete: if isAdmin();
+      }
+    }
+
+    // =========================================================================
+    // 1B. ROLE COLLECTIONS: STUDENTS, STAFF, COLLECTORS (PII Protected)
+    // =========================================================================
+    match /students/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidStudent(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().uid == request.auth.uid
+            && incoming().status == 'ACTIVE'
+            && incoming().ecoPoints == 0)
+          || (isAdmin() && incoming().uid == userId)
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidStudent(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isOwner(userId)
+            && isActiveUser()
+            && incoming().status == existing().status
+            && incoming().ecoPoints == existing().ecoPoints
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'shift', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    match /staff/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidStaff(incoming())
+        && incoming().uid == userId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidStaff(incoming())
+        && incoming().uid == existing().uid
+        && incoming().staffId == existing().staffId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isOwner(userId)
+            && isActiveUser()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['mustChangePassword', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    match /collectors/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidCollector(incoming())
+        && incoming().uid == userId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidCollector(incoming())
+        && incoming().uid == existing().uid
+        && incoming().collectorId == existing().collectorId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isOwner(userId)
+            && isActiveUser()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['mustChangePassword', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 2. ADMINS REGISTRY
+    // =========================================================================
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 3. STAFF & ECO COLLECTOR INVITES (Admin-Provisioned IDs)
+    // =========================================================================
+    match /staff_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isAdmin()
+        || (isVerifiedUser() && existing().email == request.auth.token.email)
+      );
+      allow list: if isAdmin() && resource.data.role in ['staff', 'collector'];
+
+      allow create: if isAdmin()
+        && isValidId(inviteId)
+        && isValidStaffInvite(incoming())
+        && incoming().id == inviteId
+        && incoming().createdBy == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(inviteId)
+        && isValidStaffInvite(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isVerifiedUser()
+            && existing().status == 'PENDING'
+            && existing().email == request.auth.token.email
+            && incoming().status == 'CLAIMED'
+            && incoming().claimedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 4. MENU ITEMS (Never Auto-Hidden or Deleted; Staff Toggles Availability)
+    // =========================================================================
+    match /menu_items/{itemId} {
+      allow get: if isValidId(itemId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.availabilityStatus in ['AVAILABLE', 'UNAVAILABLE', 'LIMITED'];
+
+      allow create: if isAdmin()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().id == itemId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          isAdmin()
+          || (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'availabilityStatus', 'limitedQtyRemaining', 'updatedAt', 'updatedBy'
+          ]))
+        );
+
+      // Forward-only rule: never delete menu items referenced by historical orders
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 5. TIME SLOTS (10-Min Slots, 20% Walk-in Reserve, Manual Open/Close Only)
+    // =========================================================================
+    match /time_slots/{slotId} {
+      allow get: if isValidId(slotId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.status in ['OPEN', 'CLOSED'];
+
+      allow create: if isAdmin()
+        && isValidId(slotId)
+        && isValidTimeSlot(incoming())
+        && incoming().id == slotId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(slotId)
+        && isValidTimeSlot(incoming())
+        && incoming().id == existing().id
+        && incoming().date == existing().date
+        && incoming().startTime == existing().startTime
+        && incoming().endTime == existing().endTime
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          isAdmin()
+          || (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'walkInCount', 'alertLevel', 'updatedAt', 'updatedBy'
+          ]))
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 6. ORDERS (Immutable Payload, Forward-Only Flow, 30s Staff Undo)
+    // =========================================================================
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin()
+        || isStaff()
+        || (isStudent() && existing().userId == request.auth.uid)
+      );
+
+      allow list: if isAdmin()
+        || isStaff()
+        || (isStudent() && resource.data.userId == request.auth.uid);
+
+      // Student creates order (or via placeOrder Cloud Function)
+      allow create: if isStudent()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'PLACED'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().mode == 'INSTANT'
+          || (('slotId' in incoming())
+            && exists(/databases/$(database)/documents/time_slots/$(incoming().slotId))
+            && get(/databases/$(database)/documents/time_slots/$(incoming().slotId)).data.status == 'OPEN')
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && orderImmutableFieldsUnchanged(incoming(), existing())
+        && incoming().updatedAt == request.time
+        && !(existing().status in ['CANCELLED', 'EXPIRED'])
+        && (
+          // Tier 1: Staff forward-only transition OR 30-second Undo
+          (isStaff()
+            && incoming().lastStatusChangedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
+              'pickedUpAt', 'expiresAt', 'previousStatus', 'undoDeadlineAt',
+              'lastStatusChangedBy', 'cancelledAt', 'cancelReason', 'cancelledBy'
+            ])
+            && (
+              (isValidForwardTransition(existing().status, incoming().status)
+                && incoming().previousStatus == existing().status
+                && incoming().undoDeadlineAt <= request.time + duration.value(31, 's'))
+              || isValidStaffUndo(incoming(), existing())
+            ))
+          ||
+          // Tier 2: Student self-cancellation strictly from PLACED -> CANCELLED
+          (isStudent()
+            && existing().userId == request.auth.uid
+            && existing().status == 'PLACED'
+            && incoming().status == 'CANCELLED'
+            && incoming().cancelledBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelledAt', 'cancelReason', 'cancelledBy', 'updatedAt'
+            ]))
+          ||
+          // Tier 3: Admin emergency override (cancel or expire only)
+          (isAdmin()
+            && incoming().status in ['CANCELLED', 'EXPIRED']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelledAt', 'cancelReason', 'cancelledBy', 'expiredAt', 'updatedAt'
+            ]))
+        );
+
+      // Orders are strictly immutable and never deleted
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 7. NOTIFICATIONS (Server-Emitted; Student Reads Own, Admin Sees All)
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (
+        isAdmin()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      // Created exclusively by Cloud Functions (Admin SDK) on order status change
+      allow create, delete: if false;
+
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().orderId == existing().orderId
+        && incoming().status == existing().status
+        && incoming().createdAt == existing().createdAt
+        && (isAdmin() || existing().userId == request.auth.uid)
+        && incoming().isRead == true
+        && incoming().readAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAt']);
+    }
+
+    // =========================================================================
+    // 8. WASTE LOGS & DAILY ECO SUMMARIES (Eco Collector & Admin)
+    // =========================================================================
+    match /waste_logs/{wasteLogId} {
+      allow get: if isValidId(wasteLogId) && (isAdmin() || isCollector());
+      allow list: if (isAdmin() || isCollector()) && resource.data.loggedBy is string;
+
+      allow create: if (isCollector() || isAdmin())
+        && isValidId(wasteLogId)
+        && isValidWasteLog(incoming())
+        && incoming().id == wasteLogId
+        && incoming().loggedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if (isAdmin() || (isCollector() && existing().loggedBy == request.auth.uid))
+        && isValidId(wasteLogId)
+        && isValidWasteLog(incoming())
+        && incoming().id == existing().id
+        && incoming().loggedBy == existing().loggedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'weightKg', 'co2SavedKg', 'notes', 'category', 'mealPeriod', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin();
+    }
+
+    match /daily_eco_summaries/{dateId} {
+      allow get: if isValidId(dateId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.date is string;
+      // Aggregated exclusively by Cloud Functions
+      allow create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // 9. AUDIT LOGS (Append-Only Immutable Trail)
+    // =========================================================================
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin() && resource.data.actorId is string;
+
+      allow create: if (isAdmin() || isStaff() || isCollector())
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 10. CANTEEN SETTINGS
+    // =========================================================================
+    match /canteen_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.slotIntervalMinutes is int;
+
+      allow create, update: if isAdmin()
+        && isValidId(settingId)
+        && isValidCanteenSettings(incoming())
+        && incoming().id == settingId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}

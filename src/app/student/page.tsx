@@ -1,0 +1,161 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Clock, GraduationCap, Leaf, LogOut, QrCode, Utensils } from 'lucide-react';
+import { useFirebase } from '@/components/providers/FirebaseProvider';
+import { Navbar } from '@/components/common/Navbar';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { getRoleHomePath } from '@/lib/domain/auth';
+import { fetchRoleProfile } from '@/lib/firebase/authService';
+import type { StudentDoc } from '@/types/firestore';
+
+export default function StudentPortalPage() {
+  const router = useRouter();
+  const { user, profile, authReady, logout } = useFirebase();
+  const [studentDoc, setStudentDoc] = useState<StudentDoc | null>(null);
+  const [loadingDoc, setLoadingDoc] = useState(true);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user || !profile) {
+      router.replace('/login?redirect=/student');
+      return;
+    }
+    if (profile.role !== 'student') {
+      router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+      return;
+    }
+
+    fetchRoleProfile<StudentDoc>('students', profile.uid)
+      .then((doc) => setStudentDoc(doc))
+      .catch(() => setStudentDoc(null))
+      .finally(() => setLoadingDoc(false));
+  }, [authReady, user, profile, router]);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
+      <Navbar />
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
+        {!authReady || !profile || profile.role !== 'student' ? (
+          <div className="space-y-6">
+            <Skeleton className="h-28 w-full" />
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Skeleton className="h-32" />
+              <Skeleton className="h-32" />
+              <Skeleton className="h-32" />
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            <Card className="p-6">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
+                    <GraduationCap className="h-4 w-4" />
+                    <span>Student Canteen Portal</span>
+                  </div>
+                  <h1 className="mt-1 font-heading text-2xl font-bold sm:text-3xl">
+                    Hello, {studentDoc?.name ?? profile.displayName}
+                  </h1>
+                  <p className="mt-1 text-sm text-[var(--mealo-muted)]">
+                    College ID:{' '}
+                    <strong className="font-mono text-[var(--mealo-charcoal)]">
+                      {studentDoc?.collegeId ?? profile.collegeId ?? '—'}
+                    </strong>{' '}
+                    · Shift {studentDoc?.shift ?? profile.shift ?? 1} ·{' '}
+                    {studentDoc?.email ?? user?.email}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <Badge variant="success">{profile.status}</Badge>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={async () => {
+                      await logout();
+                      router.push('/login');
+                    }}
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Sign Out</span>
+                  </Button>
+                </div>
+              </div>
+            </Card>
+
+            {loadingDoc ? (
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Skeleton className="h-36" />
+                <Skeleton className="h-36" />
+                <Skeleton className="h-36" />
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Card className="p-5">
+                  <CardHeader className="p-0 pb-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
+                      <Utensils className="h-4 w-4" />
+                      <span>Instant Ordering</span>
+                    </div>
+                    <CardTitle className="text-lg">Live Queue ETAs</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0 text-sm text-[var(--mealo-muted)]">
+                    Browse today&apos;s campus dishes with honest wait ranges and instant QR counter tokens.
+                  </CardContent>
+                </Card>
+
+                <Card className="p-5">
+                  <CardHeader className="p-0 pb-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#FF8A3D]">
+                      <Clock className="h-4 w-4" />
+                      <span>Interval Pre-Order</span>
+                    </div>
+                    <CardTitle className="text-lg">10-Minute Slots</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0 text-sm text-[var(--mealo-muted)]">
+                    Lock break-time pickup slots ahead of rush hours for Shift{' '}
+                    {studentDoc?.shift ?? profile.shift ?? 1}.
+                  </CardContent>
+                </Card>
+
+                <Card className="p-5">
+                  <CardHeader className="p-0 pb-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
+                      <Leaf className="h-4 w-4" />
+                      <span>Campus Eco Score</span>
+                    </div>
+                    <CardTitle className="text-lg">
+                      {studentDoc?.ecoPoints ?? 0} Eco Points
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0 text-sm text-[var(--mealo-muted)]">
+                    Earn zero-waste dining credits every time you pick up on time and return clean trays.
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+
+            <Card className="border-dashed p-6">
+              <div className="flex items-start gap-3">
+                <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
+                <div>
+                  <p className="font-heading text-base font-semibold">
+                    Student authentication & profile active
+                  </p>
+                  <p className="mt-1 text-sm text-[var(--mealo-muted)]">
+                    Your Firestore student record and verified session cookie are active. Live menu ordering, 10-minute slot reservation, and QR pickup tokens unlock in the next phase.
+                  </p>
+                </div>
+              </div>
+            </Card>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

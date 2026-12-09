@@ -1,0 +1,116 @@
+{
+  "nav": {
+    "menu": "Menu",
+    "skipQueue": "Skip Queue",
+    "liveStatus": "Live Status",
+    "preOrder": "Pre-Order",
+    "greenCampus": "Green Campus",
+    "orderNow": "Order Now",
+    "signIn": "Sign In",
+    "register": "Register",
+    "portal": "My Portal",
+    "signOut": "Sign Out",
+    "installApp": "Install App"
+  },
+  "hero": {
+    "kicker": "Smart Campus Dining · Zero Queue",
+    "title": "Fresh campus meals, ready when you reach the counter.",
+    "subtitle": "Order instantly with real-time queue ETAs or lock your 10-minute break slot in advance. Every plate tracked from kitchen batch to compost.",
+    "ctaPrimary": "Order Now",
+    "ctaSecondary": "Explore Today's Menu",
+    "bowlCaption": "Chef's Paneer & Saffron Nourish Bowl · ₹110 · Ready in 8–12 min"
+  },
+  "counters": {
+    "mealsServedLabel": "Meals Served On Time",
+    "avgPickupLabel": "Average Counter Pickup",
+    "avgPickupUnit": "min",
+    "wasteCompostedLabel": "Food Waste Composted",
+    "wasteUnit": "kg",
+    "waterReusedLabel": "Kitchen Greywater Reused",
+    "waterUnit": "L"
+  },
+  "popular": {
+    "heading": "Fresh off the campus pass",
+    "subheading": "Batch-scheduled dishes with honest wait estimates and clear prep modes.",
+    "viewAll": "View Full Menu",
+    "veg": "Pure Veg",
+    "typeA": "Type A · Ready",
+    "typeB": "Type B · Fresh",
+    "typeC": "Type C · Batch"
+  },
+  "skipQueue": {
+    "kicker": "01. Skip the Queue",
+    "title": "Honest instant ETAs calculated from the live kitchen line.",
+    "description": "No guesswork during a 15-minute lecture break. Mealo combines active queue load with your item's batch prep and buffer time to display a realistic pickup window.",
+    "formulaTitle": "Live ETA Formula",
+    "formulaExpr": "now + queueWait + ceil(qty / batchSize) × batchTime + buffer",
+    "sampleEtaLabel": "Current Instant ETA Range",
+    "sampleEtaValue": "10–14 min",
+    "qrTitle": "Contactless QR Token",
+    "qrHint": "Scan at Counter 2 when status turns READY",
+    "instantBadge": "Instant"
+  },
+  "liveStatus": {
+    "kicker": "02. Live Order Status",
+    "title": "Human-verified kitchen milestones, never auto-guessed.",
+    "description": "Only kitchen staff advance your order through each stage—with a 30-second undo safeguard against accidental taps and instant notifications on every change.",
+    "previewToastBtn": "Preview Status Notification",
+    "toastTitle": "Order #ML-1042 is Ready for Pickup",
+    "toastDesc": "Collect at Counter 2 within 20 minutes before token expiry.",
+    "steps": {
+      "placed": "Placed",
+      "accepted": "Accepted",
+      "preparing": "Preparing",
+      "ready": "Ready",
+      "pickedUp": "Picked Up"
+    },
+    "stepNotes": {
+      "placed": "Order locked & immutable",
+      "accepted": "Staff confirmed batch slot",
+      "preparing": "Cooking at batch start time",
+      "ready": "20-min pickup window active",
+      "pickedUp": "QR verified at counter"
+    }
+  },
+  "preOrder": {
+    "kicker": "03. Pre-order for Interval",
+    "title": "10-minute pickup slots with 20% walk-in protection.",
+    "description": "Reserve your meal for the exact 10-minute recess window. Kitchens receive an automatic start-time cue before your slot while 20% of capacity stays open for walk-in students.",
+    "slotHeader": "Today's Break Slots · 10-Min Intervals",
+    "walkInNote": "20% reserved for walk-ins · Capacity alerts at 80% & 100%",
+    "open": "Open",
+    "alert80": "80% Reference Alert",
+    "full100": "100% Reference Alert",
+    "closed": "Closed by Staff",
+    "kitchenStartLabel": "Calculated Kitchen Start",
+    "sampleSlot": "10:30–10:40",
+    "sampleKitchenStart": "10:15 AM",
+    "slotWord": "Slot",
+    "onlineLabel": "online",
+    "walkInLabel": "walk-in",
+    "walkInReservedSuffix": "walk-in reserved (20%)",
+    "capacityRuleNote": "Note: Capacity alerts notify Staff without auto-closing slots. Only Staff manually closes or opens windows."
+  },
+  "greenCampus": {
+    "kicker": "04. Green Campus",
+    "title": "Closed-loop compost and kitchen water reuse.",
+    "description": "Eco Collectors weigh prep trimmings, plate waste, and surplus donations after every meal period—turning canteen leftovers into campus garden compost and reclaimed irrigation water.",
+    "compostTitle": "Aerobic In-Vessel Composting",
+    "compostDesc": "Daily kitchen scraps and plate waste are weighed by Eco Collectors and converted into nutrient-rich soil for campus lawns within 18 days.",
+    "compostMetric": "380 kg diverted this semester",
+    "waterTitle": "Greywater Filtration & Reuse",
+    "waterDesc": "RO reject water and vegetable rinse streams are bio-filtered for canteen floor sanitization and botanical bed irrigation.",
+    "waterMetric": "18,500 L reclaimed this semester"
+  },
+  "footer": {
+    "tagline": "Smart, sustainable dining built for campus breaks.",
+    "portalsTitle": "Role Portals",
+    "studentPortal": "Student Ordering",
+    "staffPortal": "Kitchen Staff",
+    "collectorPortal": "Eco Collector",
+    "adminPortal": "Admin Console",
+    "hoursTitle": "Canteen Hours",
+    "hoursValue": "Mon–Sat · 7:30 AM – 8:30 PM",
+    "copyright": "© 2026 Mealo Campus Systems. All rights reserved."
+  }
+}

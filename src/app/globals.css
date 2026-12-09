@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --mealo-green: #2f9e44;
+  --mealo-green-hover: #258538;
+  --mealo-saffron: #ff8a3d;
+  --mealo-saffron-hover: #eb7628;
+  --mealo-cream: #fff8ef;
+  --mealo-surface: #ffffff;
+  --mealo-charcoal: #1f2937;
+  --mealo-muted: #6b7280;
+  --mealo-border: #eadfd0;
+  --mealo-success: #22c55e;
+  --mealo-warning: #f59e0b;
+  --mealo-danger: #ef4444;
+  --mealo-info: #3b82f6;
+}
+
+.dark {
+  --mealo-cream: #0f1512;
+  --mealo-surface: #17201b;
+  --mealo-charcoal: #f3f6f4;
+  --mealo-muted: #9ca3af;
+  --mealo-border: #26332c;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--mealo-cream);
+    color: var(--mealo-charcoal);
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-heading {
+    font-family: var(--font-poppins), system-ui, -apple-system, sans-serif;
+  }
+}
+
+.mealo-hero-gradient {
+  background: linear-gradient(135deg, #1b6d2c 0%, #2f9e44 52%, #e4691e 100%);
+}
+
+.mealo-card-shadow {
+  box-shadow: 0 8px 28px -8px rgba(31, 41, 55, 0.08);
+}
+
+.dark .mealo-card-shadow {
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.45);
+}

@@ -1,0 +1,1159 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Public and role summary for a Mealo user (Student, Staff, Eco Collector, or Admin). PII is stored separately in UserPrivateProfile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "staff", "collector", "admin"],
+          "description": "Assigned role"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Display name"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "BLOCKED", "SUSPENDED", "PENDING"],
+          "description": "Account status"
+        },
+        "preferredLang": {
+          "type": "string",
+          "enum": ["en", "hi"],
+          "description": "Preferred UI language"
+        },
+        "staffCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Admin-assigned Staff ID code"
+        },
+        "collectorCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Admin-assigned Eco Collector ID code"
+        },
+        "collegeId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9\\-_]+$",
+          "description": "Student college roll/ID number"
+        },
+        "shift": {
+          "type": "integer",
+          "description": "Campus dining shift (1 or 2)"
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Kitchen counter or campus wing"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Profile image URL"
+        },
+        "ecoPoints": {
+          "type": "integer",
+          "description": "Server-computed sustainability points"
+        },
+        "mustChangePassword": {
+          "type": "boolean",
+          "description": "True until staff/collector replaces initial temporary password"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp"
+        }
+      },
+      "required": [
+        "uid",
+        "role",
+        "displayName",
+        "status",
+        "preferredLang",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Isolated PII and FCM push notification tokens for a user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "collegeId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9\\-_]+$"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "fcmTokens": {
+          "type": "array",
+          "description": "Bounded list (max 10) of FCM device tokens"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "fcmTokens", "updatedAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Self-registered student profile containing college ID, shift, and isolated contact details.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "collegeId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9\\-_]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "shift": {
+          "type": "integer"
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "BLOCKED"]
+        },
+        "ecoPoints": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "collegeId",
+        "email",
+        "shift",
+        "phone",
+        "status",
+        "ecoPoints",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Admin-provisioned kitchen staff record with generated Staff ID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "shift": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "BLOCKED"]
+        },
+        "mustChangePassword": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "staffId",
+        "name",
+        "email",
+        "department",
+        "shift",
+        "status",
+        "mustChangePassword",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CollectorProfile": {
+      "title": "CollectorProfile",
+      "description": "Admin-provisioned eco waste collector record with generated Collector ID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "collectorId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "zone": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "shift": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "BLOCKED"]
+        },
+        "mustChangePassword": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "collectorId",
+        "name",
+        "email",
+        "zone",
+        "shift",
+        "status",
+        "mustChangePassword",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Pre-provisioned Staff ID or Eco Collector ID created by Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["staff", "collector"]
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CLAIMED", "REVOKED"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "claimedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "role",
+        "email",
+        "fullName",
+        "department",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative Admin UID registry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Canteen menu item with prep scheduling parameters and manual availability state.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "nameHi": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "descriptionHi": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "enum": ["BREAKFAST", "LUNCH", "SNACKS", "BEVERAGES", "COMBO"]
+        },
+        "price": {
+          "type": "number"
+        },
+        "prepType": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"],
+          "description": "A=Ready, B=Fresh, C=Batch, D=Advance"
+        },
+        "batchSize": {
+          "type": "integer"
+        },
+        "batchTimeMinutes": {
+          "type": "integer"
+        },
+        "bufferMinutes": {
+          "type": "integer"
+        },
+        "slotCapacity": {
+          "type": "integer"
+        },
+        "cancelCutoffMinutes": {
+          "type": "integer"
+        },
+        "preBookingRequired": {
+          "type": "boolean"
+        },
+        "availabilityStatus": {
+          "type": "string",
+          "enum": ["AVAILABLE", "UNAVAILABLE", "LIMITED"]
+        },
+        "limitedQtyRemaining": {
+          "type": "integer"
+        },
+        "isVeg": {
+          "type": "boolean"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "calories": {
+          "type": "integer"
+        },
+        "allergens": {
+          "type": "array",
+          "description": "Up to 10 allergen labels"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "nameHi",
+        "category",
+        "price",
+        "prepType",
+        "batchSize",
+        "batchTimeMinutes",
+        "bufferMinutes",
+        "slotCapacity",
+        "cancelCutoffMinutes",
+        "preBookingRequired",
+        "availabilityStatus",
+        "isVeg",
+        "createdAt",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "TimeSlot": {
+      "title": "TimeSlot",
+      "description": "10-minute pickup window with 20% walk-in reserve and reference capacity alerts (80%, 100%).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "endTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "startTimestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endTimestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "totalCapacity": {
+          "type": "integer"
+        },
+        "walkInReserveCount": {
+          "type": "integer"
+        },
+        "onlineCapacity": {
+          "type": "integer"
+        },
+        "bookedCount": {
+          "type": "integer"
+        },
+        "walkInCount": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "CLOSED"]
+        },
+        "alertLevel": {
+          "type": "string",
+          "enum": ["NORMAL", "WARNING_80", "FULL_100"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "startTime",
+        "endTime",
+        "startTimestamp",
+        "endTimestamp",
+        "totalCapacity",
+        "walkInReserveCount",
+        "onlineCapacity",
+        "bookedCount",
+        "walkInCount",
+        "status",
+        "alertLevel",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Immutable student canteen order with forward-only status flow and 30-second staff undo metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "tokenNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "qrToken": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 256
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["INSTANT", "PRE_ORDER"]
+        },
+        "items": {
+          "type": "array",
+          "description": "1 to 20 immutable order item snapshots"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PLACED",
+            "ACCEPTED",
+            "PREPARING",
+            "READY",
+            "PICKED_UP",
+            "CANCELLED",
+            "EXPIRED"
+          ]
+        },
+        "slotId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "slotStartTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "slotEndTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kitchenStartTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "etaMinMinutes": {
+          "type": "integer"
+        },
+        "etaMaxMinutes": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "acceptedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "preparingAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "readyAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pickedUpAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cancelledAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "previousStatus": {
+          "type": "string",
+          "enum": ["PLACED", "ACCEPTED", "PREPARING", "READY"]
+        },
+        "undoDeadlineAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastStatusChangedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "cancelledBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "cancelReason": {
+          "type": "string",
+          "maxLength": 240
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "studentName",
+        "tokenNumber",
+        "qrToken",
+        "mode",
+        "items",
+        "totalAmount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app and push notification record emitted on every order status change.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "tokenNumber": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PLACED",
+            "ACCEPTED",
+            "PREPARING",
+            "READY",
+            "PICKED_UP",
+            "CANCELLED",
+            "EXPIRED"
+          ]
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "titleHi": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "bodyEn": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bodyHi": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "orderId",
+        "tokenNumber",
+        "status",
+        "titleEn",
+        "titleHi",
+        "bodyEn",
+        "bodyHi",
+        "isRead",
+        "createdAt"
+      ]
+    },
+    "WasteLog": {
+      "title": "WasteLog",
+      "description": "Eco Collector waste and surplus donation measurement log.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "slotId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mealPeriod": {
+          "type": "string",
+          "enum": ["BREAKFAST", "LUNCH", "SNACKS", "DINNER"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["PREP_WASTE", "PLATE_WASTE", "SURPLUS_DONATED", "PACKAGING"]
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "co2SavedKg": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "loggedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "mealPeriod",
+        "category",
+        "weightKg",
+        "co2SavedKg",
+        "loggedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyEcoSummary": {
+      "title": "DailyEcoSummary",
+      "description": "Server-aggregated sustainability statistics per day.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "totalWasteKg": {
+          "type": "number"
+        },
+        "surplusDonatedKg": {
+          "type": "number"
+        },
+        "co2SavedKg": {
+          "type": "number"
+        },
+        "totalOrdersCompleted": {
+          "type": "integer"
+        },
+        "zeroWasteBonusCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "date",
+        "totalWasteKg",
+        "surplusDonatedKg",
+        "co2SavedKg",
+        "totalOrdersCompleted",
+        "zeroWasteBonusCount",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit trail for every system mutation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["student", "staff", "collector", "admin", "system"]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "ORDER_PLACED",
+            "ORDER_STATUS_CHANGED",
+            "ORDER_STATUS_UNDONE",
+            "ORDER_CANCELLED",
+            "ORDER_EXPIRED",
+            "ITEM_CREATED",
+            "ITEM_UPDATED",
+            "ITEM_AVAILABILITY_CHANGED",
+            "SLOT_OPENED_CLOSED",
+            "WALKIN_RECORDED",
+            "STAFF_INVITE_CREATED",
+            "STAFF_INVITE_CLAIMED",
+            "STAFF_ACCOUNT_CREATED",
+            "COLLECTOR_ACCOUNT_CREATED",
+            "STUDENT_REGISTERED",
+            "USER_STATUS_CHANGED",
+            "WASTE_LOGGED"
+          ]
+        },
+        "targetCollection": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "beforeStatus": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "afterStatus": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "actorId",
+        "actorRole",
+        "action",
+        "targetCollection",
+        "targetId",
+        "summary",
+        "createdAt"
+      ]
+    },
+    "CanteenSettings": {
+      "title": "CanteenSettings",
+      "description": "Global canteen policy parameters.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "slotIntervalMinutes": {
+          "type": "integer"
+        },
+        "walkInReservePercent": {
+          "type": "integer"
+        },
+        "readyExpiryMinutes": {
+          "type": "integer"
+        },
+        "staffUndoSeconds": {
+          "type": "integer"
+        },
+        "alertThreshold80": {
+          "type": "number"
+        },
+        "alertThreshold100": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "slotIntervalMinutes",
+        "walkInReservePercent",
+        "readyExpiryMinutes",
+        "staffUndoSeconds",
+        "alertThreshold80",
+        "alertThreshold100",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User role and non-PII display profile"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Isolated PII (email, collegeId, phone, FCM tokens)"
+    },
+    "/students/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student self-registration profiles (name, collegeId, email, shift 1 or 2, phone)"
+    },
+    "/staff/{userId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Admin-provisioned kitchen staff accounts with generated Staff IDs"
+    },
+    "/collectors/{userId}": {
+      "schema": { "$ref": "#/entities/CollectorProfile" },
+      "description": "Admin-provisioned eco waste collector accounts with generated Collector IDs"
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Pre-provisioned Staff IDs and Eco Collector IDs managed by Admin"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authoritative Admin UID registry"
+    },
+    "/menu_items/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Canteen menu items with prep parameters and availability status"
+    },
+    "/time_slots/{slotId}": {
+      "schema": { "$ref": "#/entities/TimeSlot" },
+      "description": "10-minute pickup slots with 20% walk-in reserve and reference capacity alerts"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Immutable orders with forward-only status lifecycle and 30s staff undo"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Order status notifications for students and admin oversight"
+    },
+    "/waste_logs/{wasteLogId}": {
+      "schema": { "$ref": "#/entities/WasteLog" },
+      "description": "Waste and surplus measurements recorded by Eco Collectors"
+    },
+    "/daily_eco_summaries/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyEcoSummary" },
+      "description": "Server-aggregated daily eco statistics"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only audit trail for every action"
+    },
+    "/canteen_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CanteenSettings" },
+      "description": "Global canteen rules configuration"
+    }
+  }
+}

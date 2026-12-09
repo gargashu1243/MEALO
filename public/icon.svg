@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="mealoGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2F9E44" />
+      <stop offset="100%" stop-color="#FF8A3D" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#mealoGrad)" />
+  <circle cx="256" cy="272" r="132" fill="#FFF8EF" />
+  <path d="M162 260C162 315 204 358 256 358C308 358 350 315 350 260H162Z" fill="#2F9E44" />
+  <path d="M256 138C288 138 314 162 316 194C284 196 258 172 256 138Z" fill="#FFF8EF" />
+  <path d="M226 154C248 164 260 186 256 212C232 204 220 180 226 154Z" fill="#FF8A3D" />
+</svg>

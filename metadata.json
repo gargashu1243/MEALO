@@ -1,0 +1,6 @@
+{
+  "name": "Mealo - Smart & Sustainable College Canteen",
+  "description": "Smart & Sustainable College Canteen Management System with instant and 10-minute pre-order slots, live kitchen workflow, QR pickup tokens, and eco waste analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
