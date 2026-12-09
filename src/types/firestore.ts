@@ -184,8 +184,15 @@ export interface CanteenSettingsDoc {
 }
 
 export type OrderMode = 'INSTANT' | 'PRE_ORDER';
-export type PaymentMethod = 'CAMPUS_WALLET' | 'UPI' | 'COUNTER_HOLD';
+export type OrderChannel = 'ONLINE' | 'WALK_IN';
+export type PaymentMethod =
+  | 'CAMPUS_WALLET'
+  | 'UPI'
+  | 'COUNTER_HOLD'
+  | 'CASH'
+  | 'RAZORPAY_TEST';
 export type PaymentStatus = 'PAID' | 'HOLD_CONFIRMED';
+export type RefundStatus = 'NONE' | 'REFUNDED' | 'NOT_APPLICABLE';
 
 export interface OrderItemSnapshot {
   itemId: string;
@@ -196,6 +203,8 @@ export interface OrderItemSnapshot {
   batchSize: number;
   batchTimeMinutes: number;
   bufferMinutes: number;
+  cancelCutoffMinutes?: number;
+  cancelCutoffMode?: CancelCutoffMode;
 }
 
 export interface OrderDoc {
@@ -205,20 +214,27 @@ export interface OrderDoc {
   tokenNumber: string;
   qrToken: string;
   mode: OrderMode;
+  orderChannel?: OrderChannel;
   items: OrderItemSnapshot[];
   totalAmount: number;
   status: OrderStatus;
   shift?: CampusShift;
   idempotencyKey?: string;
   paymentHoldId?: string;
+  paymentId?: string;
   paymentMethod?: PaymentMethod;
   paymentStatus?: PaymentStatus;
+  refundId?: string;
+  refundStatus?: RefundStatus;
+  cancellationRequestId?: string;
   slotId?: string;
   slotStartTime?: Timestamp;
   slotEndTime?: Timestamp;
   kitchenStartTime?: Timestamp;
+  readyByTime?: Timestamp;
   etaMinMinutes?: number;
   etaMaxMinutes?: number;
+  delayMinutes?: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
   acceptedAt?: Timestamp;
@@ -253,6 +269,100 @@ export interface PaymentHoldDoc {
   updatedAt: Timestamp;
 }
 
+export interface WalletDoc {
+  uid: string;
+  balance: number;
+  totalRecharged: number;
+  totalSpent: number;
+  totalRefunded: number;
+  lastPaymentId?: string;
+  lastOrderId?: string;
+  lastRefundId?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type WalletTransactionType =
+  | 'RECHARGE'
+  | 'ORDER_PAYMENT'
+  | 'REFUND'
+  | 'ADMIN_ADJUSTMENT';
+
+export interface WalletTransactionDoc {
+  id: string;
+  userId: string;
+  type: WalletTransactionType;
+  amount: number;
+  balanceAfter: number;
+  referenceId: string;
+  description: string;
+  createdAt: Timestamp;
+}
+
+export type PaymentPurpose = 'ORDER_PAYMENT' | 'WALLET_RECHARGE';
+export type PaymentRecordStatus =
+  | 'PAID'
+  | 'PENDING_COUNTER'
+  | 'REFUNDED'
+  | 'CANCELLED';
+
+export interface PaymentDoc {
+  id: string;
+  userId: string;
+  userName: string;
+  purpose: PaymentPurpose;
+  method: PaymentMethod;
+  status: PaymentRecordStatus;
+  amount: number;
+  orderId?: string;
+  tokenNumber?: string;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface RefundDoc {
+  id: string;
+  orderId: string;
+  tokenNumber: string;
+  userId: string;
+  studentName: string;
+  paymentId?: string;
+  originalMethod: PaymentMethod;
+  refundMethod: 'CAMPUS_WALLET';
+  amount: number;
+  reason: string;
+  status: 'COMPLETED';
+  processedBy: string;
+  processedByRole: UserRole;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type CancellationRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface CancellationRequestDoc {
+  id: string;
+  orderId: string;
+  tokenNumber: string;
+  userId: string;
+  studentName: string;
+  orderStatus: 'PLACED' | 'ACCEPTED' | 'PREPARING' | 'READY';
+  orderMode: OrderMode;
+  totalAmount: number;
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: PaymentStatus;
+  reason: string;
+  status: CancellationRequestStatus;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewedAt?: Timestamp;
+  adminNote?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 export interface IdempotencyKeyDoc {
   key: string;
   userId: string;
@@ -269,4 +379,163 @@ export interface QueueStateDoc {
   totalPendingPrepMinutes: number;
   updatedAt: Timestamp;
 }
+
+export type WasteMealPeriod = 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER';
+export type WasteCategory =
+  | 'PREP_WASTE'
+  | 'PLATE_WASTE'
+  | 'SURPLUS_DONATED'
+  | 'PACKAGING'
+  | 'SPOILAGE'
+  | 'OTHER';
+
+export interface WasteLogDoc {
+  id: string;
+  date: string;
+  slotId?: string;
+  mealPeriod: WasteMealPeriod;
+  category: WasteCategory;
+  weightKg: number;
+  wastewaterLitres?: number;
+  co2SavedKg: number;
+  reason?: string;
+  notes?: string;
+  loggedBy: string;
+  loggedByName?: string;
+  loggedByRole?: UserRole;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type WastePickupStatus = 'PENDING' | 'ASSIGNED' | 'COLLECTED';
+
+export interface WastePickupRequestDoc {
+  id: string;
+  date: string;
+  requestedBy: string;
+  requestedByName: string;
+  requestedByRole: UserRole;
+  shift: CampusShift;
+  estimatedFoodWasteKg: number;
+  estimatedWastewaterLitres: number;
+  notes?: string;
+  status: WastePickupStatus;
+  assignedCollectorId?: string;
+  assignedCollectorName?: string;
+  collectedFoodWasteKg?: number;
+  collectedWastewaterLitres?: number;
+  weightVarianceKg?: number;
+  weightMismatchFlag?: boolean;
+  collectedAt?: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type NotificationEventType =
+  | 'PLACED'
+  | 'ACCEPTED'
+  | 'PREPARING'
+  | 'READY'
+  | 'PICKUP_REMINDER_10M'
+  | 'PICKED_UP'
+  | 'CANCELLED_REFUND'
+  | 'ITEM_UNAVAILABLE'
+  | 'DELAY'
+  | 'WASTE_PICKUP'
+  | 'WASTE_RECEIVED'
+  | 'WEIGHT_MISMATCH';
+
+export type NotificationTargetRole =
+  | 'user'
+  | 'staff'
+  | 'collector'
+  | 'admin'
+  | 'student_broadcast';
+
+export type NotificationDeliveryStatus =
+  | 'PENDING'
+  | 'RETRYING'
+  | 'SENT'
+  | 'FAILED'
+  | 'SKIPPED_DISABLED';
+
+export interface PushAttemptLog {
+  attempt: number;
+  status: 'SENT' | 'FAILED';
+  error?: string;
+  attemptedAtMs: number;
+}
+
+export interface NotificationEventDoc {
+  id: string;
+  dedupeKey: string;
+  eventType: NotificationEventType;
+  targetRole: NotificationTargetRole;
+  recipientUid: string;
+  orderId?: string;
+  tokenNumber?: string;
+  linkPath?: string;
+  titleEn: string;
+  titleHi: string;
+  bodyEn: string;
+  bodyHi: string;
+  deliveryStatus: NotificationDeliveryStatus;
+  retryCount: number;
+  maxRetries: number;
+  attemptLogs?: PushAttemptLog[];
+  lastError?: string;
+  nextRetryAt?: Timestamp;
+  createdBy: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface NotificationDoc {
+  id: string;
+  eventId: string;
+  eventType: NotificationEventType;
+  targetRole: NotificationTargetRole;
+  userId: string;
+  orderId?: string;
+  tokenNumber?: string;
+  status?: OrderStatus;
+  linkPath?: string;
+  titleEn: string;
+  titleHi: string;
+  bodyEn: string;
+  bodyHi: string;
+  isRead: boolean;
+  readByUids?: string[];
+  readAt?: Timestamp;
+  createdAt: Timestamp;
+}
+
+export interface NotificationTemplateDoc {
+  eventType: NotificationEventType;
+  titleEn: string;
+  titleHi: string;
+  bodyEn: string;
+  bodyHi: string;
+  mandatory: boolean;
+  updatedBy: string;
+  updatedAt: Timestamp;
+}
+
+export interface NotificationPreferencesDoc {
+  uid: string;
+  enabledEvents: Record<NotificationEventType, boolean>;
+  pushEnabled: boolean;
+  updatedAt: Timestamp;
+}
+
+export interface CounterDisplayDoc {
+  orderId: string;
+  tokenNumber: string;
+  mode: OrderMode;
+  status: 'READY' | 'PICKED_UP' | 'CANCELLED' | 'EXPIRED';
+  readyAt: Timestamp;
+  expiresAt?: Timestamp;
+  updatedAt: Timestamp;
+}
+
 

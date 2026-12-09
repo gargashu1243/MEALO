@@ -1,0 +1,22 @@
+{
+  "name": "mealo-functions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Firebase Cloud Functions v2 for Mealo FCM push delivery with 3-retry backoff and 10-minute pre-order pickup reminders",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

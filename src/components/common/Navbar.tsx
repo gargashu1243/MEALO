@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl';
 import { useAppPreferences } from '@/components/providers/AppProviders';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { PWAInstallButton } from '@/components/common/PWAInstallButton';
+import { NotificationBell } from '@/components/common/NotificationBell';
 import { Button } from '@/components/ui/button';
 import { getRoleHomePath } from '@/lib/domain/auth';
 
@@ -97,6 +98,10 @@ export function Navbar() {
           <div className="hidden lg:block">
             <PWAInstallButton />
           </div>
+
+          {authReady && profile && (
+            <NotificationBell uid={profile.uid} role={profile.role} />
+          )}
 
           {authReady && profile ? (
             <div className="hidden sm:flex items-center gap-2">

@@ -751,6 +751,11 @@ export function LandingPage() {
                   {tFooter('adminPortal')}
                 </Link>
               </li>
+              <li>
+                <Link href="/display" className="hover:text-[#2F9E44]">
+                  {locale === 'hi' ? 'काउंटर डिस्प्ले बोर्ड (/display)' : 'Counter Display Board (/display)'}
+                </Link>
+              </li>
             </ul>
           </div>
 

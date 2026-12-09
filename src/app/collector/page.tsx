@@ -2,10 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Loader2, LogOut, Recycle, Scale } from 'lucide-react';
+import { KeyRound, Loader2, LogOut, Recycle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
+import { CollectorWastePickupPanel } from '@/components/collector/CollectorWastePickupPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -171,19 +172,13 @@ export default function CollectorPortalPage() {
               </Card>
             )}
 
-            <Card className="border-dashed p-6">
-              <div className="flex items-start gap-3">
-                <Scale className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
-                <div>
-                  <p className="font-heading text-base font-semibold">
-                    Eco Collector session active
-                  </p>
-                  <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                    Daily organic prep trimmings, plate waste weighing, surplus food donation logs, and compost/greywater tracking will activate here in the next phase.
-                  </p>
-                </div>
-              </div>
-            </Card>
+            <CollectorWastePickupPanel
+              actor={{
+                uid: profile.uid,
+                name: collectorDoc?.name ?? profile.displayName,
+                role: 'collector',
+              }}
+            />
           </div>
         )}
       </main>

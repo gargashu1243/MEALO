@@ -316,10 +316,11 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'studentName', 'tokenNumber', 'qrToken',
-          'mode', 'items', 'totalAmount', 'status', 'shift',
-          'idempotencyKey', 'paymentHoldId', 'paymentMethod', 'paymentStatus',
-          'slotId', 'slotStartTime', 'slotEndTime', 'kitchenStartTime',
-          'etaMinMinutes', 'etaMaxMinutes',
+          'mode', 'orderChannel', 'items', 'totalAmount', 'status', 'shift',
+          'idempotencyKey', 'paymentHoldId', 'paymentId', 'paymentMethod', 'paymentStatus',
+          'refundId', 'refundStatus', 'cancellationRequestId',
+          'slotId', 'slotStartTime', 'slotEndTime', 'kitchenStartTime', 'readyByTime',
+          'etaMinMinutes', 'etaMaxMinutes', 'delayMinutes',
           'createdAt', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
           'pickedUpAt', 'expiresAt', 'cancelledAt', 'expiredAt',
           'previousStatus', 'undoDeadlineAt', 'lastStatusChangedBy',
@@ -331,10 +332,14 @@ service cloud.firestore {
         && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24 && data.tokenNumber.matches('^[A-Z0-9\\-]+$')
         && data.qrToken is string && data.qrToken.size() >= 8 && data.qrToken.size() <= 256
         && data.mode in ['INSTANT', 'PRE_ORDER']
+        && (!('orderChannel' in data) || data.orderChannel in ['ONLINE', 'WALK_IN'])
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
         && data.items[0] is map
         && data.items[0].keys().hasAll(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
-        && data.items[0].keys().hasOnly(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
+        && data.items[0].keys().hasOnly([
+          'itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize',
+          'batchTimeMinutes', 'bufferMinutes', 'cancelCutoffMinutes', 'cancelCutoffMode'
+        ])
         && isValidId(data.items[0].itemId)
         && data.items[0].name is string && data.items[0].name.size() >= 1 && data.items[0].name.size() <= 120
         && data.items[0].qty is int && data.items[0].qty >= 1 && data.items[0].qty <= 100
@@ -343,14 +348,20 @@ service cloud.firestore {
         && (!('shift' in data) || (data.shift is int && (data.shift == 1 || data.shift == 2)))
         && (!('idempotencyKey' in data) || isValidId(data.idempotencyKey))
         && (!('paymentHoldId' in data) || isValidId(data.paymentHoldId))
-        && (!('paymentMethod' in data) || data.paymentMethod in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD'])
+        && (!('paymentId' in data) || isValidId(data.paymentId))
+        && (!('paymentMethod' in data) || data.paymentMethod in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD', 'CASH', 'RAZORPAY_TEST'])
         && (!('paymentStatus' in data) || data.paymentStatus in ['PAID', 'HOLD_CONFIRMED'])
+        && (!('refundId' in data) || isValidId(data.refundId))
+        && (!('refundStatus' in data) || data.refundStatus in ['NONE', 'REFUNDED', 'NOT_APPLICABLE'])
+        && (!('cancellationRequestId' in data) || isValidId(data.cancellationRequestId))
         && isOptionalString(data, 'slotId', 128)
         && isOptionalTimestamp(data, 'slotStartTime')
         && isOptionalTimestamp(data, 'slotEndTime')
         && isOptionalTimestamp(data, 'kitchenStartTime')
+        && isOptionalTimestamp(data, 'readyByTime')
         && isOptionalInt(data, 'etaMinMinutes', 0, 1440)
         && isOptionalInt(data, 'etaMaxMinutes', 0, 1440)
+        && isOptionalInt(data, 'delayMinutes', 0, 180)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && isOptionalTimestamp(data, 'acceptedAt')
@@ -377,17 +388,17 @@ service cloud.firestore {
         && inc.items == ext.items
         && inc.totalAmount == ext.totalAmount
         && inc.createdAt == ext.createdAt
+        && sameOptionalField(inc, ext, 'orderChannel')
         && sameOptionalField(inc, ext, 'shift')
         && sameOptionalField(inc, ext, 'idempotencyKey')
         && sameOptionalField(inc, ext, 'paymentHoldId')
+        && sameOptionalField(inc, ext, 'paymentId')
         && sameOptionalField(inc, ext, 'paymentMethod')
         && sameOptionalField(inc, ext, 'paymentStatus')
         && sameOptionalField(inc, ext, 'slotId')
         && sameOptionalField(inc, ext, 'slotStartTime')
         && sameOptionalField(inc, ext, 'slotEndTime')
-        && sameOptionalField(inc, ext, 'kitchenStartTime')
-        && sameOptionalField(inc, ext, 'etaMinMinutes')
-        && sameOptionalField(inc, ext, 'etaMaxMinutes');
+        && sameOptionalField(inc, ext, 'kitchenStartTime');
     }
 
     function isValidForwardTransition(fromStatus, toStatus) {
@@ -410,27 +421,140 @@ service cloud.firestore {
         && isValidForwardTransition(inc.status, ext.status);
     }
 
+    function isValidNotificationEventType(val) {
+      return val in [
+        'PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKUP_REMINDER_10M',
+        'PICKED_UP', 'CANCELLED_REFUND', 'ITEM_UNAVAILABLE', 'DELAY',
+        'WASTE_PICKUP', 'WASTE_RECEIVED', 'WEIGHT_MISMATCH'
+      ];
+    }
+
     function isValidNotification(data) {
       return data.keys().hasAll([
-          'id', 'userId', 'orderId', 'tokenNumber', 'status',
+          'id', 'eventId', 'eventType', 'targetRole', 'userId',
           'titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'isRead', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'userId', 'orderId', 'tokenNumber', 'status',
-          'titleEn', 'titleHi', 'bodyEn', 'bodyHi', 'isRead', 'readAt', 'createdAt'
+          'id', 'eventId', 'eventType', 'targetRole', 'userId',
+          'orderId', 'tokenNumber', 'status', 'linkPath',
+          'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
+          'isRead', 'readByUids', 'readAt', 'createdAt'
         ])
         && isValidId(data.id)
+        && isValidId(data.eventId)
+        && isValidNotificationEventType(data.eventType)
+        && data.targetRole in ['user', 'staff', 'collector', 'admin', 'student_broadcast']
         && isValidId(data.userId)
-        && isValidId(data.orderId)
-        && data.tokenNumber is string && data.tokenNumber.size() <= 24
-        && data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED']
-        && data.titleEn is string && data.titleEn.size() <= 120
-        && data.titleHi is string && data.titleHi.size() <= 120
-        && data.bodyEn is string && data.bodyEn.size() <= 300
-        && data.bodyHi is string && data.bodyHi.size() <= 300
+        && (!('orderId' in data) || isValidId(data.orderId))
+        && isOptionalString(data, 'tokenNumber', 24)
+        && (!('status' in data) || data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED'])
+        && isOptionalString(data, 'linkPath', 160)
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 120
+        && data.titleHi is string && data.titleHi.size() >= 1 && data.titleHi.size() <= 120
+        && data.bodyEn is string && data.bodyEn.size() >= 1 && data.bodyEn.size() <= 300
+        && data.bodyHi is string && data.bodyHi.size() >= 1 && data.bodyHi.size() <= 300
         && data.isRead is bool
+        && (!('readByUids' in data) || (
+          data.readByUids is list
+          && data.readByUids.size() <= 100
+          && (data.readByUids.size() == 0 || isValidId(data.readByUids[0]))
+        ))
         && isOptionalTimestamp(data, 'readAt')
         && data.createdAt is timestamp;
+    }
+
+    function isValidNotificationEvent(data) {
+      return data.keys().hasAll([
+          'id', 'dedupeKey', 'eventType', 'targetRole', 'recipientUid',
+          'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
+          'deliveryStatus', 'retryCount', 'maxRetries', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'dedupeKey', 'eventType', 'targetRole', 'recipientUid',
+          'orderId', 'tokenNumber', 'linkPath',
+          'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
+          'deliveryStatus', 'retryCount', 'maxRetries', 'attemptLogs',
+          'lastError', 'nextRetryAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.dedupeKey is string && data.dedupeKey.size() >= 2 && data.dedupeKey.size() <= 160
+        && isValidNotificationEventType(data.eventType)
+        && data.targetRole in ['user', 'staff', 'collector', 'admin', 'student_broadcast']
+        && isValidId(data.recipientUid)
+        && (!('orderId' in data) || isValidId(data.orderId))
+        && isOptionalString(data, 'tokenNumber', 24)
+        && isOptionalString(data, 'linkPath', 160)
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 120
+        && data.titleHi is string && data.titleHi.size() >= 1 && data.titleHi.size() <= 120
+        && data.bodyEn is string && data.bodyEn.size() >= 1 && data.bodyEn.size() <= 300
+        && data.bodyHi is string && data.bodyHi.size() >= 1 && data.bodyHi.size() <= 300
+        && data.deliveryStatus in ['PENDING', 'RETRYING', 'SENT', 'FAILED', 'SKIPPED_DISABLED']
+        && data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 3
+        && data.maxRetries is int && data.maxRetries == 3
+        && (!('attemptLogs' in data) || (
+          data.attemptLogs is list
+          && data.attemptLogs.size() <= 3
+          && (data.attemptLogs.size() == 0 || data.attemptLogs[0] is map)
+        ))
+        && isOptionalString(data, 'lastError', 240)
+        && isOptionalTimestamp(data, 'nextRetryAt')
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationTemplate(data) {
+      return data.keys().hasAll([
+          'eventType', 'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
+          'mandatory', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'eventType', 'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
+          'mandatory', 'updatedBy', 'updatedAt'
+        ])
+        && isValidNotificationEventType(data.eventType)
+        && data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 120
+        && data.titleHi is string && data.titleHi.size() >= 2 && data.titleHi.size() <= 120
+        && data.bodyEn is string && data.bodyEn.size() >= 2 && data.bodyEn.size() <= 300
+        && data.bodyHi is string && data.bodyHi.size() >= 2 && data.bodyHi.size() <= 300
+        && data.mandatory is bool
+        && (!(data.eventType in ['READY', 'CANCELLED_REFUND']) || data.mandatory == true)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationPreferences(data, userId) {
+      return data.keys().hasAll(['uid', 'enabledEvents', 'pushEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'enabledEvents', 'pushEnabled', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.enabledEvents is map
+        && data.enabledEvents.keys().hasAll([
+          'PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKUP_REMINDER_10M',
+          'PICKED_UP', 'CANCELLED_REFUND', 'ITEM_UNAVAILABLE', 'DELAY',
+          'WASTE_PICKUP', 'WASTE_RECEIVED', 'WEIGHT_MISMATCH'
+        ])
+        && data.enabledEvents.keys().hasOnly([
+          'PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKUP_REMINDER_10M',
+          'PICKED_UP', 'CANCELLED_REFUND', 'ITEM_UNAVAILABLE', 'DELAY',
+          'WASTE_PICKUP', 'WASTE_RECEIVED', 'WEIGHT_MISMATCH'
+        ])
+        && data.enabledEvents.READY == true
+        && data.enabledEvents.CANCELLED_REFUND == true
+        && data.pushEnabled is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCounterDisplay(data) {
+      return data.keys().hasAll(['orderId', 'tokenNumber', 'mode', 'status', 'readyAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'tokenNumber', 'mode', 'status', 'readyAt', 'expiresAt', 'updatedAt'])
+        && isValidId(data.orderId)
+        && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24
+        && data.mode in ['INSTANT', 'PRE_ORDER']
+        && data.status in ['READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED']
+        && data.readyAt is timestamp
+        && isOptionalTimestamp(data, 'expiresAt')
+        && data.updatedAt is timestamp;
     }
 
     function isValidWasteLog(data) {
@@ -440,17 +564,56 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'date', 'slotId', 'mealPeriod', 'category', 'weightKg',
-          'co2SavedKg', 'notes', 'loggedBy', 'createdAt', 'updatedAt'
+          'wastewaterLitres', 'co2SavedKg', 'reason', 'notes', 'loggedBy',
+          'loggedByName', 'loggedByRole', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && isOptionalString(data, 'slotId', 128)
         && data.mealPeriod in ['BREAKFAST', 'LUNCH', 'SNACKS', 'DINNER']
-        && data.category in ['PREP_WASTE', 'PLATE_WASTE', 'SURPLUS_DONATED', 'PACKAGING']
+        && data.category in ['PREP_WASTE', 'PLATE_WASTE', 'SURPLUS_DONATED', 'PACKAGING', 'SPOILAGE', 'OTHER']
         && (data.weightKg is int || data.weightKg is float) && data.weightKg >= 0 && data.weightKg <= 10000
+        && (!('wastewaterLitres' in data) || ((data.wastewaterLitres is int || data.wastewaterLitres is float) && data.wastewaterLitres >= 0 && data.wastewaterLitres <= 50000))
         && (data.co2SavedKg is int || data.co2SavedKg is float) && data.co2SavedKg >= 0 && data.co2SavedKg <= 50000
+        && isOptionalString(data, 'reason', 240)
         && isOptionalString(data, 'notes', 400)
         && isValidId(data.loggedBy)
+        && isOptionalString(data, 'loggedByName', 80)
+        && (!('loggedByRole' in data) || data.loggedByRole in ['student', 'staff', 'collector', 'admin'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWastePickupRequest(data) {
+      return data.keys().hasAll([
+          'id', 'date', 'requestedBy', 'requestedByName', 'requestedByRole',
+          'shift', 'estimatedFoodWasteKg', 'estimatedWastewaterLitres',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'date', 'requestedBy', 'requestedByName', 'requestedByRole',
+          'shift', 'estimatedFoodWasteKg', 'estimatedWastewaterLitres',
+          'notes', 'status', 'assignedCollectorId', 'assignedCollectorName',
+          'collectedFoodWasteKg', 'collectedWastewaterLitres', 'weightVarianceKg',
+          'weightMismatchFlag', 'collectedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.requestedBy)
+        && data.requestedByName is string && data.requestedByName.size() >= 2 && data.requestedByName.size() <= 80
+        && data.requestedByRole in ['staff', 'admin']
+        && data.shift is int && (data.shift == 1 || data.shift == 2)
+        && (data.estimatedFoodWasteKg is int || data.estimatedFoodWasteKg is float) && data.estimatedFoodWasteKg >= 0 && data.estimatedFoodWasteKg <= 10000
+        && (data.estimatedWastewaterLitres is int || data.estimatedWastewaterLitres is float) && data.estimatedWastewaterLitres >= 0 && data.estimatedWastewaterLitres <= 50000
+        && isOptionalString(data, 'notes', 400)
+        && data.status in ['PENDING', 'ASSIGNED', 'COLLECTED']
+        && (!('assignedCollectorId' in data) || isValidId(data.assignedCollectorId))
+        && isOptionalString(data, 'assignedCollectorName', 80)
+        && (!('collectedFoodWasteKg' in data) || ((data.collectedFoodWasteKg is int || data.collectedFoodWasteKg is float) && data.collectedFoodWasteKg >= 0 && data.collectedFoodWasteKg <= 10000))
+        && (!('collectedWastewaterLitres' in data) || ((data.collectedWastewaterLitres is int || data.collectedWastewaterLitres is float) && data.collectedWastewaterLitres >= 0 && data.collectedWastewaterLitres <= 50000))
+        && (!('weightVarianceKg' in data) || ((data.weightVarianceKg is int || data.weightVarianceKg is float) && data.weightVarianceKg >= 0 && data.weightVarianceKg <= 10000))
+        && isOptionalBool(data, 'weightMismatchFlag')
+        && isOptionalTimestamp(data, 'collectedAt')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -471,11 +634,16 @@ service cloud.firestore {
         && data.actorRole in ['student', 'staff', 'collector', 'admin', 'system']
         && data.action in [
           'ORDER_PLACED', 'ORDER_STATUS_CHANGED', 'ORDER_STATUS_UNDONE',
-          'ORDER_CANCELLED', 'ORDER_EXPIRED', 'ITEM_CREATED', 'ITEM_UPDATED',
+          'ORDER_DELAYED', 'ORDER_CANCELLED', 'ORDER_EXPIRED', 'ITEM_CREATED', 'ITEM_UPDATED',
           'ITEM_DELETED', 'ITEM_AVAILABILITY_CHANGED', 'SLOT_OPENED_CLOSED',
           'WALKIN_RECORDED', 'STAFF_INVITE_CREATED', 'STAFF_INVITE_CLAIMED',
           'STAFF_ACCOUNT_CREATED', 'COLLECTOR_ACCOUNT_CREATED',
-          'STUDENT_REGISTERED', 'USER_STATUS_CHANGED', 'WASTE_LOGGED'
+          'STUDENT_REGISTERED', 'USER_STATUS_CHANGED', 'WASTE_LOGGED',
+          'WASTE_PICKUP_REQUESTED', 'WASTE_PICKUP_COLLECTED', 'WEIGHT_MISMATCH_FLAGGED',
+          'NOTIFICATION_TEMPLATE_UPDATED', 'NOTIFICATION_EVENT_EMITTED',
+          'WALLET_RECHARGED', 'PAYMENT_RECORDED',
+          'REFUND_PROCESSED', 'CANCELLATION_REQUESTED',
+          'CANCELLATION_APPROVED', 'CANCELLATION_REJECTED'
         ]
         && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 64
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
@@ -549,7 +717,10 @@ service cloud.firestore {
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
         && data.items[0] is map
         && data.items[0].keys().hasAll(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
-        && data.items[0].keys().hasOnly(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
+        && data.items[0].keys().hasOnly([
+          'itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize',
+          'batchTimeMinutes', 'bufferMinutes', 'cancelCutoffMinutes', 'cancelCutoffMode'
+        ])
         && isValidId(data.items[0].itemId)
         && data.items[0].name is string && data.items[0].name.size() >= 1 && data.items[0].name.size() <= 120
         && data.items[0].qty is int && data.items[0].qty >= 1 && data.items[0].qty <= 100
@@ -579,6 +750,132 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.activeOrderCount is int && data.activeOrderCount >= 0 && data.activeOrderCount <= 5000
         && data.totalPendingPrepMinutes is int && data.totalPendingPrepMinutes >= 0 && data.totalPendingPrepMinutes <= 20000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data) {
+      return data.keys().hasAll([
+          'uid', 'balance', 'totalRecharged', 'totalSpent', 'totalRefunded',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'balance', 'totalRecharged', 'totalSpent', 'totalRefunded',
+          'lastPaymentId', 'lastOrderId', 'lastRefundId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && (data.balance is int || data.balance is float) && data.balance >= 0 && data.balance <= 100000
+        && (data.totalRecharged is int || data.totalRecharged is float) && data.totalRecharged >= 0 && data.totalRecharged <= 1000000
+        && (data.totalSpent is int || data.totalSpent is float) && data.totalSpent >= 0 && data.totalSpent <= 1000000
+        && (data.totalRefunded is int || data.totalRefunded is float) && data.totalRefunded >= 0 && data.totalRefunded <= 1000000
+        && (!('lastPaymentId' in data) || isValidId(data.lastPaymentId))
+        && (!('lastOrderId' in data) || isValidId(data.lastOrderId))
+        && (!('lastRefundId' in data) || isValidId(data.lastRefundId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWalletTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'type', 'amount', 'balanceAfter', 'referenceId',
+          'description', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'type', 'amount', 'balanceAfter', 'referenceId',
+          'description', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.type in ['RECHARGE', 'ORDER_PAYMENT', 'REFUND', 'ADMIN_ADJUSTMENT']
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000
+        && (data.balanceAfter is int || data.balanceAfter is float) && data.balanceAfter >= 0 && data.balanceAfter <= 100000
+        && isValidId(data.referenceId)
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'purpose', 'method', 'status', 'amount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userName', 'purpose', 'method', 'status', 'amount',
+          'orderId', 'tokenNumber', 'gatewayOrderId', 'gatewayPaymentId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 80
+        && data.purpose in ['ORDER_PAYMENT', 'WALLET_RECHARGE']
+        && data.method in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD', 'CASH', 'RAZORPAY_TEST']
+        && data.status in ['PAID', 'PENDING_COUNTER', 'REFUNDED', 'CANCELLED']
+        && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 100000
+        && (!('orderId' in data) || isValidId(data.orderId))
+        && isOptionalString(data, 'tokenNumber', 24)
+        && isOptionalString(data, 'gatewayOrderId', 128)
+        && isOptionalString(data, 'gatewayPaymentId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRefund(data) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
+          'originalMethod', 'refundMethod', 'amount', 'reason',
+          'status', 'processedBy', 'processedByRole', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
+          'paymentId', 'originalMethod', 'refundMethod', 'amount', 'reason',
+          'status', 'processedBy', 'processedByRole', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orderId)
+        && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24
+        && isValidId(data.userId)
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80
+        && (!('paymentId' in data) || isValidId(data.paymentId))
+        && data.originalMethod in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD', 'CASH', 'RAZORPAY_TEST']
+        && data.refundMethod == 'CAMPUS_WALLET'
+        && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 100000
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 240
+        && data.status == 'COMPLETED'
+        && isValidId(data.processedBy)
+        && data.processedByRole in ['student', 'staff', 'collector', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCancellationRequest(data) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
+          'orderStatus', 'orderMode', 'totalAmount', 'reason', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
+          'orderStatus', 'orderMode', 'totalAmount', 'paymentMethod', 'paymentStatus',
+          'reason', 'status', 'reviewedBy', 'reviewedByName', 'reviewedAt',
+          'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orderId)
+        && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24
+        && isValidId(data.userId)
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80
+        && data.orderStatus in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY']
+        && data.orderMode in ['INSTANT', 'PRE_ORDER']
+        && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 100000
+        && (!('paymentMethod' in data) || data.paymentMethod in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD', 'CASH', 'RAZORPAY_TEST'])
+        && (!('paymentStatus' in data) || data.paymentStatus in ['PAID', 'HOLD_CONFIRMED'])
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 240
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && (!('reviewedBy' in data) || isValidId(data.reviewedBy))
+        && isOptionalString(data, 'reviewedByName', 80)
+        && isOptionalTimestamp(data, 'reviewedAt')
+        && isOptionalString(data, 'adminNote', 240)
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -873,14 +1170,13 @@ service cloud.firestore {
             'status', 'walkInCount', 'alertLevel', 'updatedAt', 'updatedBy'
           ]))
           || (isStudent()
-            && existing().status == 'OPEN'
-            && incoming().status == 'OPEN'
+            && incoming().status == existing().status
             && incoming().totalCapacity == existing().totalCapacity
             && incoming().walkInReserveCount == existing().walkInReserveCount
             && incoming().onlineCapacity == existing().onlineCapacity
             && incoming().walkInCount == existing().walkInCount
-            && (incoming().bookedCount == existing().bookedCount + 1
-              || incoming().bookedCount == existing().bookedCount - 1)
+            && ((existing().status == 'OPEN' && incoming().bookedCount == existing().bookedCount + 1)
+              || (existing().bookedCount > 0 && incoming().bookedCount == existing().bookedCount - 1))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'bookedCount', 'alertLevel', 'updatedAt', 'updatedBy'
             ]))
@@ -903,20 +1199,29 @@ service cloud.firestore {
         || isStaff()
         || (isStudent() && resource.data.userId == request.auth.uid);
 
-      // Student creates order inside atomic checkout transaction
-      allow create: if isStudent()
-        && isValidId(orderId)
+      // Student creates order inside atomic checkout transaction OR Staff enters walk-in counter order
+      allow create: if isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().id == orderId
         && incoming().userId == request.auth.uid
-        && incoming().status == 'PLACED'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          incoming().mode == 'INSTANT'
-          || (('slotId' in incoming())
-            && existsAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId))
-            && getAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId)).data.status == 'OPEN')
+          (isStudent()
+            && incoming().status == 'PLACED'
+            && (!('orderChannel' in incoming()) || incoming().orderChannel == 'ONLINE')
+            && (
+              incoming().mode == 'INSTANT'
+              || (('slotId' in incoming())
+                && existsAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId))
+                && getAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId)).data.status == 'OPEN')
+            ))
+          ||
+          (isStaff()
+            && ('orderChannel' in incoming())
+            && incoming().orderChannel == 'WALK_IN'
+            && incoming().status in ['PLACED', 'ACCEPTED', 'PREPARING']
+            && (!('paymentMethod' in incoming()) || incoming().paymentMethod in ['CASH', 'UPI']))
         );
 
       allow update: if isSignedIn()
@@ -926,36 +1231,73 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && !(existing().status in ['CANCELLED', 'EXPIRED'])
         && (
-          // Tier 1: Staff forward-only transition OR 30-second Undo
+          // Tier 1A: Staff forward-only transition OR 30-second Undo
           (isStaff()
             && incoming().lastStatusChangedBy == request.auth.uid
+            && sameOptionalField(incoming(), existing(), 'etaMinMinutes')
+            && sameOptionalField(incoming(), existing(), 'etaMaxMinutes')
+            && sameOptionalField(incoming(), existing(), 'delayMinutes')
+            && sameOptionalField(incoming(), existing(), 'readyByTime')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
               'pickedUpAt', 'expiresAt', 'previousStatus', 'undoDeadlineAt',
-              'lastStatusChangedBy', 'cancelledAt', 'cancelReason', 'cancelledBy'
+              'lastStatusChangedBy', 'cancelledAt', 'cancelReason', 'cancelledBy',
+              'refundId', 'refundStatus'
             ])
             && (
               (isValidForwardTransition(existing().status, incoming().status)
                 && incoming().previousStatus == existing().status
-                && incoming().undoDeadlineAt <= request.time + duration.value(31, 's'))
+                && incoming().undoDeadlineAt <= request.time + duration.value(35, 's'))
               || isValidStaffUndo(incoming(), existing())
             ))
           ||
-          // Tier 2: Student self-cancellation strictly from PLACED -> CANCELLED
-          (isStudent()
-            && existing().userId == request.auth.uid
-            && existing().status == 'PLACED'
-            && incoming().status == 'CANCELLED'
-            && incoming().cancelledBy == request.auth.uid
+          // Tier 1B: Staff delay action (+5 / +10 min updates ETAs and readyByTime)
+          (isStaff()
+            && existing().status in ['PLACED', 'ACCEPTED', 'PREPARING']
+            && incoming().status == existing().status
+            && incoming().lastStatusChangedBy == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'cancelledAt', 'cancelReason', 'cancelledBy', 'updatedAt'
+              'delayMinutes', 'etaMinMinutes', 'etaMaxMinutes', 'readyByTime',
+              'lastStatusChangedBy', 'updatedAt'
             ]))
           ||
-          // Tier 3: Admin emergency override (cancel or expire only)
+          // Tier 2: Student self-cancellation before PREPARING (PLACED or ACCEPTED -> CANCELLED)
+          (isStudent()
+            && existing().userId == request.auth.uid
+            && existing().status in ['PLACED', 'ACCEPTED']
+            && incoming().status == 'CANCELLED'
+            && incoming().cancelledBy == request.auth.uid
+            && sameOptionalField(incoming(), existing(), 'etaMinMinutes')
+            && sameOptionalField(incoming(), existing(), 'etaMaxMinutes')
+            && sameOptionalField(incoming(), existing(), 'delayMinutes')
+            && sameOptionalField(incoming(), existing(), 'readyByTime')
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelledAt', 'cancelReason', 'cancelledBy',
+              'refundId', 'refundStatus', 'updatedAt'
+            ]))
+          ||
+          // Tier 2B: 20-minute post-READY automatic expiration (READY -> EXPIRED)
+          ((isAdmin() || isStaff() || (isStudent() && existing().userId == request.auth.uid))
+            && existing().status == 'READY'
+            && incoming().status == 'EXPIRED'
+            && (
+              ('expiresAt' in existing() && request.time >= existing().expiresAt)
+              || ('readyAt' in existing() && request.time >= existing().readyAt + duration.value(20, 'm'))
+            )
+            && sameOptionalField(incoming(), existing(), 'etaMinMinutes')
+            && sameOptionalField(incoming(), existing(), 'etaMaxMinutes')
+            && sameOptionalField(incoming(), existing(), 'delayMinutes')
+            && sameOptionalField(incoming(), existing(), 'readyByTime')
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'expiredAt', 'updatedAt'
+            ]))
+          ||
+          // Tier 3: Admin emergency override & cancellation approval (cancel or expire only)
           (isAdmin()
             && incoming().status in ['CANCELLED', 'EXPIRED']
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'cancelledAt', 'cancelReason', 'cancelledBy', 'expiredAt', 'updatedAt'
+              'status', 'cancelledAt', 'cancelReason', 'cancelledBy',
+              'expiredAt', 'refundId', 'refundStatus', 'cancellationRequestId', 'updatedAt'
             ]))
         );
 
@@ -964,42 +1306,175 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 7. NOTIFICATIONS (Server-Emitted; Student Reads Own, Admin Sees All)
+    // 7. NOTIFICATIONS, EVENTS (3x RETRY), PREFERENCES & BILINGUAL TEMPLATES
     // =========================================================================
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && (
         isAdmin()
-        || (isSignedIn() && existing().userId == request.auth.uid)
+        || (isSignedIn() && (
+          existing().userId == request.auth.uid
+          || (isStaff() && existing().targetRole == 'staff')
+          || (isCollector() && existing().targetRole == 'collector')
+          || (isStudent() && existing().targetRole == 'student_broadcast')
+        ))
       );
 
       allow list: if isAdmin()
-        || (isSignedIn() && resource.data.userId == request.auth.uid);
+        || (isSignedIn() && resource.data.userId == request.auth.uid)
+        || (isStaff() && resource.data.targetRole == 'staff')
+        || (isCollector() && resource.data.targetRole == 'collector')
+        || (isStudent() && resource.data.targetRole == 'student_broadcast');
 
-      // Created exclusively by Cloud Functions (Admin SDK) on order status change
-      allow create, delete: if false;
+      allow create: if isSignedIn()
+        && isActiveUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().isRead == false
+        && incoming().createdAt == request.time;
 
       allow update: if isSignedIn()
+        && isActiveUser()
         && isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().id == existing().id
+        && incoming().eventId == existing().eventId
+        && incoming().eventType == existing().eventType
         && incoming().userId == existing().userId
-        && incoming().orderId == existing().orderId
-        && incoming().status == existing().status
         && incoming().createdAt == existing().createdAt
-        && (isAdmin() || existing().userId == request.auth.uid)
-        && incoming().isRead == true
-        && incoming().readAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAt']);
+        && (
+          ((isAdmin() || existing().userId == request.auth.uid)
+            && incoming().isRead == true
+            && incoming().readAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAt']))
+          ||
+          ((isAdmin()
+              || (isStaff() && existing().targetRole == 'staff')
+              || (isCollector() && existing().targetRole == 'collector')
+              || (isStudent() && existing().targetRole == 'student_broadcast'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'isRead', 'readAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    match /notification_events/{eventId} {
+      allow get: if isValidId(eventId) && (
+        isAdmin()
+        || isStaff()
+        || isCollector()
+        || (isSignedIn() && (
+          resource == null
+          || existing().recipientUid == request.auth.uid
+          || existing().createdBy == request.auth.uid
+        ))
+      );
+
+      allow list: if isAdmin()
+        || isStaff()
+        || isCollector()
+        || (isStudent() && resource.data.recipientUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isActiveUser()
+        && isValidId(eventId)
+        && isValidNotificationEvent(incoming())
+        && incoming().id == eventId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isActiveUser()
+        && isValidId(eventId)
+        && isValidNotificationEvent(incoming())
+        && incoming().id == existing().id
+        && incoming().dedupeKey == existing().dedupeKey
+        && incoming().eventType == existing().eventType
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isStaff() || isCollector() || existing().createdBy == request.auth.uid || existing().recipientUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'deliveryStatus', 'retryCount', 'attemptLogs', 'lastError', 'nextRetryAt', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /notification_templates/{eventType} {
+      allow get: if isValidId(eventType) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.eventType is string;
+
+      allow create, update: if isAdmin()
+        && isValidId(eventType)
+        && isValidNotificationTemplate(incoming())
+        && incoming().eventType == eventType
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /notification_preferences/{userId} {
+      allow get: if isValidId(userId) && (
+        isAdmin()
+        || (isSignedIn() && (resource == null || isOwner(userId)))
+      );
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create, update: if isSignedIn()
+        && isActiveUser()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidNotificationPreferences(incoming(), userId)
+        && incoming().enabledEvents.READY == true
+        && incoming().enabledEvents.CANCELLED_REFUND == true
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
     }
 
     // =========================================================================
-    // 8. WASTE LOGS & DAILY ECO SUMMARIES (Eco Collector & Admin)
+    // 7B. COUNTER DISPLAY BOARD (/display — Zero-PII Live READY Tokens)
+    // =========================================================================
+    match /counter_display/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isStaff()
+        || isAdmin()
+        || existing().status == 'READY'
+      );
+
+      allow list: if isStaff()
+        || isAdmin()
+        || resource.data.status == 'READY';
+
+      allow create, update: if isSignedIn()
+        && isActiveUser()
+        && isValidId(orderId)
+        && isValidCounterDisplay(incoming())
+        && incoming().orderId == orderId
+        && incoming().updatedAt == request.time
+        && (
+          isStaff()
+          || isAdmin()
+          || (isStudent()
+            && incoming().status in ['CANCELLED', 'EXPIRED']
+            && exists(/databases/$(database)/documents/orders/$(orderId))
+            && get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid)
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 8. WASTE LOGS, PICKUP REQUESTS & DAILY ECO SUMMARIES
     // =========================================================================
     match /waste_logs/{wasteLogId} {
-      allow get: if isValidId(wasteLogId) && (isAdmin() || isCollector());
-      allow list: if (isAdmin() || isCollector()) && resource.data.loggedBy is string;
+      allow get: if isValidId(wasteLogId) && (isAdmin() || isCollector() || isStaff());
+      allow list: if (isAdmin() || isCollector() || isStaff()) && resource.data.loggedBy is string;
 
-      allow create: if (isCollector() || isAdmin())
+      allow create: if (isCollector() || isAdmin() || isStaff())
         && isValidId(wasteLogId)
         && isValidWasteLog(incoming())
         && incoming().id == wasteLogId
@@ -1007,7 +1482,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if (isAdmin() || (isCollector() && existing().loggedBy == request.auth.uid))
+      allow update: if (isAdmin() || ((isCollector() || isStaff()) && existing().loggedBy == request.auth.uid))
         && isValidId(wasteLogId)
         && isValidWasteLog(incoming())
         && incoming().id == existing().id
@@ -1015,7 +1490,36 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'weightKg', 'co2SavedKg', 'notes', 'category', 'mealPeriod', 'updatedAt'
+          'weightKg', 'wastewaterLitres', 'co2SavedKg', 'reason', 'notes', 'category', 'mealPeriod', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin();
+    }
+
+    match /waste_pickup_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || isCollector() || isStaff());
+      allow list: if (isAdmin() || isCollector() || isStaff()) && resource.data.requestedBy is string;
+
+      allow create: if (isStaff() || isAdmin())
+        && isValidId(requestId)
+        && isValidWastePickupRequest(incoming())
+        && incoming().id == requestId
+        && incoming().requestedBy == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if (isCollector() || isAdmin())
+        && isValidId(requestId)
+        && isValidWastePickupRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().requestedBy == existing().requestedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'assignedCollectorId', 'assignedCollectorName',
+          'collectedFoodWasteKg', 'collectedWastewaterLitres',
+          'weightVarianceKg', 'weightMismatchFlag', 'collectedAt', 'notes', 'updatedAt'
         ]);
 
       allow delete: if isAdmin();
@@ -1046,8 +1550,12 @@ service cloud.firestore {
           || isCollector()
           || (isStudent()
             && incoming().actorRole == 'student'
-            && incoming().targetCollection == 'orders'
-            && incoming().action in ['ORDER_PLACED', 'ORDER_CANCELLED'])
+            && incoming().targetCollection in ['orders', 'wallets', 'payments', 'refunds', 'cancellation_requests']
+            && incoming().action in [
+              'ORDER_PLACED', 'ORDER_CANCELLED', 'ORDER_EXPIRED',
+              'WALLET_RECHARGED', 'PAYMENT_RECORDED', 'REFUND_PROCESSED',
+              'CANCELLATION_REQUESTED'
+            ])
         );
 
       allow update, delete: if false;
@@ -1167,6 +1675,249 @@ service cloud.firestore {
         && isValidQueueState(incoming())
         && incoming().id == docId
         && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 14. WALLETS & WALLET TRANSACTIONS (Atomic Balance Integrity)
+    // =========================================================================
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidWallet(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isStudent() && isOwner(userId) && (
+            (incoming().balance == 0
+              && incoming().totalRecharged == 0
+              && incoming().totalSpent == 0
+              && incoming().totalRefunded == 0
+              && !('lastPaymentId' in incoming())
+              && !('lastOrderId' in incoming())
+              && !('lastRefundId' in incoming()))
+            ||
+            (incoming().balance > 0
+              && incoming().balance == incoming().totalRecharged
+              && incoming().totalSpent == 0
+              && incoming().totalRefunded == 0
+              && ('lastPaymentId' in incoming())
+              && existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId))
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.userId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.purpose == 'WALLET_RECHARGE'
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.status == 'PAID'
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount == incoming().balance)
+            ||
+            (incoming().balance > 0
+              && incoming().balance == incoming().totalRefunded
+              && incoming().totalRecharged == 0
+              && incoming().totalSpent == 0
+              && ('lastRefundId' in incoming())
+              && existsAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId))
+              && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.userId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.refundMethod == 'CAMPUS_WALLET'
+              && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.amount == incoming().balance)
+          ))
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidWallet(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isStaff()
+            && ('lastRefundId' in incoming())
+            && incoming().balance > existing().balance
+            && incoming().totalRefunded > existing().totalRefunded
+            && incoming().totalRecharged == existing().totalRecharged
+            && incoming().totalSpent == existing().totalSpent
+            && existsAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId))
+            && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.userId == userId
+            && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.amount == (incoming().balance - existing().balance))
+          || (isStudent() && isOwner(userId) && (
+            // Recharge via verified Razorpay test payment
+            (incoming().balance > existing().balance
+              && incoming().totalRecharged > existing().totalRecharged
+              && incoming().totalSpent == existing().totalSpent
+              && incoming().totalRefunded == existing().totalRefunded
+              && ('lastPaymentId' in incoming())
+              && existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId))
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.userId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.purpose == 'WALLET_RECHARGE'
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.status == 'PAID'
+              && getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.amount == (incoming().balance - existing().balance))
+            ||
+            // Order debit via Campus Wallet checkout
+            (incoming().balance < existing().balance
+              && incoming().balance >= 0
+              && incoming().totalSpent > existing().totalSpent
+              && incoming().totalRecharged == existing().totalRecharged
+              && incoming().totalRefunded == existing().totalRefunded
+              && ('lastOrderId' in incoming())
+              && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+              && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.userId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.paymentMethod == 'CAMPUS_WALLET'
+              && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.totalAmount == (existing().balance - incoming().balance))
+            ||
+            // Instant refund credit upon eligible order cancellation
+            (incoming().balance > existing().balance
+              && incoming().totalRefunded > existing().totalRefunded
+              && incoming().totalRecharged == existing().totalRecharged
+              && incoming().totalSpent == existing().totalSpent
+              && ('lastRefundId' in incoming())
+              && existsAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId))
+              && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.userId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.refundMethod == 'CAMPUS_WALLET'
+              && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.amount == (incoming().balance - existing().balance))
+          ))
+        );
+
+      allow delete: if false;
+    }
+
+    match /wallet_transactions/{txId} {
+      allow get: if isValidId(txId) && (
+        isAdmin()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(txId)
+        && isValidWalletTransaction(incoming())
+        && incoming().id == txId
+        && incoming().createdAt == request.time
+        && (isAdmin() || isStaff() || (isStudent() && incoming().userId == request.auth.uid));
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 15. PAYMENTS & REFUNDS COLLECTIONS
+    // =========================================================================
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        isAdmin()
+        || isStaff()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || isStaff()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isStaff() || (isStudent() && incoming().userId == request.auth.uid));
+
+      allow update: if isSignedIn()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().amount == existing().amount
+        && incoming().purpose == existing().purpose
+        && incoming().method == existing().method
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          isAdmin()
+          || isStaff()
+          || (isStudent()
+            && existing().userId == request.auth.uid
+            && existing().status in ['PAID', 'PENDING_COUNTER']
+            && incoming().status in ['REFUNDED', 'CANCELLED'])
+        );
+
+      allow delete: if false;
+    }
+
+    match /refunds/{refundId} {
+      allow get: if isValidId(refundId) && (
+        isAdmin()
+        || isStaff()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || isStaff()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(refundId)
+        && isValidRefund(incoming())
+        && incoming().id == refundId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isStaff() && incoming().processedBy == request.auth.uid)
+          || (isStudent()
+            && incoming().userId == request.auth.uid
+            && incoming().processedBy == request.auth.uid
+            && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
+            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status in ['PLACED', 'ACCEPTED']
+            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.paymentStatus == 'PAID'
+            && incoming().amount == get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.totalAmount
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'CANCELLED')
+        );
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 16. CANCELLATION APPROVAL REQUESTS (Required After PREPARING / Cutoff)
+    // =========================================================================
+    match /cancellation_requests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin()
+        || isStaff()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || isStaff()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isStudent()
+        && isValidId(requestId)
+        && isValidCancellationRequest(incoming())
+        && incoming().id == requestId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+        && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid;
+
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidCancellationRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().orderId == existing().orderId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'PENDING'
+        && incoming().status in ['APPROVED', 'REJECTED']
+        && incoming().reviewedBy == request.auth.uid
+        && incoming().reviewedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'adminNote', 'updatedAt'
+        ]);
 
       allow delete: if false;
     }

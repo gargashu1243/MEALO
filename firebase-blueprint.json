@@ -713,6 +713,10 @@
           "type": "string",
           "enum": ["INSTANT", "PRE_ORDER"]
         },
+        "orderChannel": {
+          "type": "string",
+          "enum": ["ONLINE", "WALK_IN"]
+        },
         "items": {
           "type": "array",
           "description": "1 to 20 immutable order item snapshots"
@@ -743,13 +747,29 @@
           "type": "string",
           "maxLength": 128
         },
+        "paymentId": {
+          "type": "string",
+          "maxLength": 128
+        },
         "paymentMethod": {
           "type": "string",
-          "enum": ["CAMPUS_WALLET", "UPI", "COUNTER_HOLD"]
+          "enum": ["CAMPUS_WALLET", "UPI", "COUNTER_HOLD", "CASH", "RAZORPAY_TEST"]
         },
         "paymentStatus": {
           "type": "string",
           "enum": ["PAID", "HOLD_CONFIRMED"]
+        },
+        "refundId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "refundStatus": {
+          "type": "string",
+          "enum": ["NONE", "REFUNDED", "NOT_APPLICABLE"]
+        },
+        "cancellationRequestId": {
+          "type": "string",
+          "maxLength": 128
         },
         "slotId": {
           "type": "string",
@@ -767,10 +787,17 @@
           "type": "string",
           "format": "date-time"
         },
+        "readyByTime": {
+          "type": "string",
+          "format": "date-time"
+        },
         "etaMinMinutes": {
           "type": "integer"
         },
         "etaMaxMinutes": {
+          "type": "integer"
+        },
+        "delayMinutes": {
           "type": "integer"
         },
         "createdAt": {
@@ -846,13 +873,39 @@
     },
     "Notification": {
       "title": "Notification",
-      "description": "In-app and push notification record emitted on every order status change.",
+      "description": "In-app and push notification record emitted on order, menu, and waste events.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "PLACED",
+            "ACCEPTED",
+            "PREPARING",
+            "READY",
+            "PICKUP_REMINDER_10M",
+            "PICKED_UP",
+            "CANCELLED_REFUND",
+            "ITEM_UNAVAILABLE",
+            "DELAY",
+            "WASTE_PICKUP",
+            "WASTE_RECEIVED",
+            "WEIGHT_MISMATCH"
+          ]
+        },
+        "targetRole": {
+          "type": "string",
+          "enum": ["user", "staff", "collector", "admin", "student_broadcast"]
         },
         "userId": {
           "type": "string",
@@ -861,7 +914,6 @@
         },
         "orderId": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 128
         },
         "tokenNumber": {
@@ -879,6 +931,10 @@
             "CANCELLED",
             "EXPIRED"
           ]
+        },
+        "linkPath": {
+          "type": "string",
+          "maxLength": 160
         },
         "titleEn": {
           "type": "string",
@@ -899,6 +955,10 @@
         "isRead": {
           "type": "boolean"
         },
+        "readByUids": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "readAt": {
           "type": "string",
           "format": "date-time"
@@ -910,10 +970,10 @@
       },
       "required": [
         "id",
+        "eventId",
+        "eventType",
+        "targetRole",
         "userId",
-        "orderId",
-        "tokenNumber",
-        "status",
         "titleEn",
         "titleHi",
         "bodyEn",
@@ -948,13 +1008,20 @@
         },
         "category": {
           "type": "string",
-          "enum": ["PREP_WASTE", "PLATE_WASTE", "SURPLUS_DONATED", "PACKAGING"]
+          "enum": ["PREP_WASTE", "PLATE_WASTE", "SURPLUS_DONATED", "PACKAGING", "SPOILAGE", "OTHER"]
         },
         "weightKg": {
           "type": "number"
         },
+        "wastewaterLitres": {
+          "type": "number"
+        },
         "co2SavedKg": {
           "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
         },
         "notes": {
           "type": "string",
@@ -964,6 +1031,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "loggedByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "loggedByRole": {
+          "type": "string",
+          "enum": ["student", "staff", "collector", "admin"]
         },
         "createdAt": {
           "type": "string",
@@ -1056,6 +1131,7 @@
             "ORDER_PLACED",
             "ORDER_STATUS_CHANGED",
             "ORDER_STATUS_UNDONE",
+            "ORDER_DELAYED",
             "ORDER_CANCELLED",
             "ORDER_EXPIRED",
             "ITEM_CREATED",
@@ -1070,7 +1146,18 @@
             "COLLECTOR_ACCOUNT_CREATED",
             "STUDENT_REGISTERED",
             "USER_STATUS_CHANGED",
-            "WASTE_LOGGED"
+            "WASTE_LOGGED",
+            "WASTE_PICKUP_REQUESTED",
+            "WASTE_PICKUP_COLLECTED",
+            "WEIGHT_MISMATCH_FLAGGED",
+            "NOTIFICATION_TEMPLATE_UPDATED",
+            "NOTIFICATION_EVENT_EMITTED",
+            "WALLET_RECHARGED",
+            "PAYMENT_RECORDED",
+            "REFUND_PROCESSED",
+            "CANCELLATION_REQUESTED",
+            "CANCELLATION_APPROVED",
+            "CANCELLATION_REJECTED"
           ]
         },
         "targetCollection": {
@@ -1315,6 +1402,455 @@
         }
       },
       "required": ["id", "activeOrderCount", "totalPendingPrepMinutes", "updatedAt"]
+    },
+    "WastePickupRequest": {
+      "title": "WastePickupRequest",
+      "description": "Kitchen staff request for Eco Collector food waste and wastewater pickup.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "requestedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "requestedByName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "requestedByRole": {
+          "type": "string",
+          "enum": ["staff", "admin"]
+        },
+        "shift": {
+          "type": "integer"
+        },
+        "estimatedFoodWasteKg": {
+          "type": "number"
+        },
+        "estimatedWastewaterLitres": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ASSIGNED", "COLLECTED"]
+        },
+        "assignedCollectorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assignedCollectorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "collectedFoodWasteKg": {
+          "type": "number"
+        },
+        "collectedWastewaterLitres": {
+          "type": "number"
+        },
+        "weightVarianceKg": {
+          "type": "number"
+        },
+        "weightMismatchFlag": {
+          "type": "boolean"
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "requestedBy",
+        "requestedByName",
+        "requestedByRole",
+        "shift",
+        "estimatedFoodWasteKg",
+        "estimatedWastewaterLitres",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Student Campus Wallet balance and cumulative recharge, spend, and refund totals.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "balance": { "type": "number" },
+        "totalRecharged": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "totalRefunded": { "type": "number" },
+        "lastPaymentId": { "type": "string", "maxLength": 128 },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
+        "lastRefundId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "balance",
+        "totalRecharged",
+        "totalSpent",
+        "totalRefunded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable student wallet ledger entry for recharges, order debits, and instant refunds.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["RECHARGE", "ORDER_PAYMENT", "REFUND", "ADMIN_ADJUSTMENT"]
+        },
+        "amount": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "type",
+        "amount",
+        "balanceAfter",
+        "referenceId",
+        "description",
+        "createdAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment ledger record for wallet recharges, online orders, counter holds, and walk-in collections.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "purpose": {
+          "type": "string",
+          "enum": ["ORDER_PAYMENT", "WALLET_RECHARGE"]
+        },
+        "method": {
+          "type": "string",
+          "enum": ["CAMPUS_WALLET", "UPI", "COUNTER_HOLD", "CASH", "RAZORPAY_TEST"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PAID", "PENDING_COUNTER", "REFUNDED", "CANCELLED"]
+        },
+        "amount": { "type": "number" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "tokenNumber": { "type": "string", "maxLength": 24 },
+        "gatewayOrderId": { "type": "string", "maxLength": 128 },
+        "gatewayPaymentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userName",
+        "purpose",
+        "method",
+        "status",
+        "amount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Refund": {
+      "title": "Refund",
+      "description": "Instant wallet refund record emitted upon eligible order cancellation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tokenNumber": { "type": "string", "maxLength": 24 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "originalMethod": {
+          "type": "string",
+          "enum": ["CAMPUS_WALLET", "UPI", "COUNTER_HOLD", "CASH", "RAZORPAY_TEST"]
+        },
+        "refundMethod": {
+          "type": "string",
+          "enum": ["CAMPUS_WALLET"]
+        },
+        "amount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "status": {
+          "type": "string",
+          "enum": ["COMPLETED"]
+        },
+        "processedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "processedByRole": {
+          "type": "string",
+          "enum": ["student", "staff", "collector", "admin"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "tokenNumber",
+        "userId",
+        "studentName",
+        "originalMethod",
+        "refundMethod",
+        "amount",
+        "reason",
+        "status",
+        "processedBy",
+        "processedByRole",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CancellationRequest": {
+      "title": "CancellationRequest",
+      "description": "Admin approval request required when cancelling after PREPARING or after item cancel cutoff.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tokenNumber": { "type": "string", "maxLength": 24 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "orderStatus": {
+          "type": "string",
+          "enum": ["PLACED", "ACCEPTED", "PREPARING", "READY"]
+        },
+        "orderMode": {
+          "type": "string",
+          "enum": ["INSTANT", "PRE_ORDER"]
+        },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["CAMPUS_WALLET", "UPI", "COUNTER_HOLD", "CASH", "RAZORPAY_TEST"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["PAID", "HOLD_CONFIRMED"]
+        },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 80 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "adminNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "tokenNumber",
+        "userId",
+        "studentName",
+        "orderStatus",
+        "orderMode",
+        "totalAmount",
+        "reason",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationEvent": {
+      "title": "NotificationEvent",
+      "description": "Unique event queue record processed by Cloud Function push dispatcher with up to 3 retries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dedupeKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "PLACED",
+            "ACCEPTED",
+            "PREPARING",
+            "READY",
+            "PICKUP_REMINDER_10M",
+            "PICKED_UP",
+            "CANCELLED_REFUND",
+            "ITEM_UNAVAILABLE",
+            "DELAY",
+            "WASTE_PICKUP",
+            "WASTE_RECEIVED",
+            "WEIGHT_MISMATCH"
+          ]
+        },
+        "targetRole": {
+          "type": "string",
+          "enum": ["user", "staff", "collector", "admin", "student_broadcast"]
+        },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "tokenNumber": { "type": "string", "maxLength": 24 },
+        "linkPath": { "type": "string", "maxLength": 160 },
+        "titleEn": { "type": "string", "maxLength": 120 },
+        "titleHi": { "type": "string", "maxLength": 120 },
+        "bodyEn": { "type": "string", "maxLength": 300 },
+        "bodyHi": { "type": "string", "maxLength": 300 },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["PENDING", "RETRYING", "SENT", "FAILED", "SKIPPED_DISABLED"]
+        },
+        "retryCount": { "type": "integer" },
+        "maxRetries": { "type": "integer" },
+        "lastError": { "type": "string", "maxLength": 240 },
+        "nextRetryAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "dedupeKey",
+        "eventType",
+        "targetRole",
+        "recipientUid",
+        "titleEn",
+        "titleHi",
+        "bodyEn",
+        "bodyHi",
+        "deliveryStatus",
+        "retryCount",
+        "maxRetries",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationTemplate": {
+      "title": "NotificationTemplate",
+      "description": "Admin-editable bilingual (EN/HI) notification copy templates.",
+      "type": "object",
+      "properties": {
+        "eventType": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "titleEn": { "type": "string", "maxLength": 120 },
+        "titleHi": { "type": "string", "maxLength": 120 },
+        "bodyEn": { "type": "string", "maxLength": 300 },
+        "bodyHi": { "type": "string", "maxLength": 300 },
+        "mandatory": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "eventType",
+        "titleEn",
+        "titleHi",
+        "bodyEn",
+        "bodyHi",
+        "mandatory",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "NotificationPreferences": {
+      "title": "NotificationPreferences",
+      "description": "Per-user notification preferences where READY and CANCELLED_REFUND cannot be disabled.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "enabledEvents": { "type": "object" },
+        "pushEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "enabledEvents", "pushEnabled", "updatedAt"]
+    },
+    "CounterDisplayToken": {
+      "title": "CounterDisplayToken",
+      "description": "Non-PII pickup counter display record for /display board.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tokenNumber": { "type": "string", "maxLength": 24 },
+        "mode": { "type": "string", "enum": ["INSTANT", "PRE_ORDER"] },
+        "status": {
+          "type": "string",
+          "enum": ["READY", "PICKED_UP", "CANCELLED", "EXPIRED"]
+        },
+        "readyAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "tokenNumber", "mode", "status", "readyAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1364,7 +1900,11 @@
     },
     "/waste_logs/{wasteLogId}": {
       "schema": { "$ref": "#/entities/WasteLog" },
-      "description": "Waste and surplus measurements recorded by Eco Collectors"
+      "description": "Waste, wastewater, and surplus measurements recorded by Kitchen Staff and Eco Collectors"
+    },
+    "/waste_pickup_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WastePickupRequest" },
+      "description": "Waste pickup dispatch requests created by Kitchen Staff"
     },
     "/daily_eco_summaries/{dateId}": {
       "schema": { "$ref": "#/entities/DailyEcoSummary" },
@@ -1389,6 +1929,42 @@
     "/queue_state/{docId}": {
       "schema": { "$ref": "#/entities/QueueState" },
       "description": "Non-PII live kitchen queue load counter for Instant ETA range calculation"
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Student campus wallet balance and aggregate totals"
+    },
+    "/wallet_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable wallet debit/credit transaction ledger"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payments ledger across wallet recharges, UPI/Razorpay test, wallet debits, cash, and counter holds"
+    },
+    "/refunds/{refundId}": {
+      "schema": { "$ref": "#/entities/Refund" },
+      "description": "Instant wallet refund records linked to cancelled orders"
+    },
+    "/cancellation_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/CancellationRequest" },
+      "description": "Admin approval requests for post-PREPARING or past-deadline cancellations"
+    },
+    "/notification_events/{eventId}": {
+      "schema": { "$ref": "#/entities/NotificationEvent" },
+      "description": "Unique event records triggering FCM push with 3-retry delivery tracking"
+    },
+    "/notification_templates/{eventType}": {
+      "schema": { "$ref": "#/entities/NotificationTemplate" },
+      "description": "Admin-configurable EN/HI notification templates"
+    },
+    "/notification_preferences/{userId}": {
+      "schema": { "$ref": "#/entities/NotificationPreferences" },
+      "description": "User notification opt-in settings with mandatory Ready & Refund lock"
+    },
+    "/counter_display/{orderId}": {
+      "schema": { "$ref": "#/entities/CounterDisplayToken" },
+      "description": "Non-PII READY pickup tokens for the counter display screen (/display)"
     }
   }
 }

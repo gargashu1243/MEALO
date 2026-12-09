@@ -57,6 +57,14 @@ import {
   subscribeCanteenSettings,
   subscribeDateSlots,
 } from '@/lib/firebase/slotService';
+import {
+  rechargeWalletWithRazorpayTest,
+  subscribeStudentWallet,
+} from '@/lib/firebase/walletService';
+import {
+  RazorpayTestModal,
+  type RazorpayVerifiedResult,
+} from '@/components/student/RazorpayTestModal';
 import { computeCartTotals, useCartStore } from '@/lib/store/cartStore';
 import type {
   CanteenSettingsDoc,
@@ -67,6 +75,7 @@ import type {
   PaymentMethod,
   QueueStateDoc,
   TimeSlotDoc,
+  WalletDoc,
 } from '@/types/firestore';
 
 function formatClockTime(ms: number): string {
@@ -116,6 +125,7 @@ export function StudentCheckout({
   const [persistedSlots, setPersistedSlots] = useState<TimeSlotDoc[]>([]);
   const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
   const [holds, setHolds] = useState<PaymentHoldDoc[]>([]);
+  const [wallet, setWallet] = useState<WalletDoc | null>(null);
 
   const [mode, setMode] = useState<OrderMode>('INSTANT');
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
@@ -124,6 +134,11 @@ export function StudentCheckout({
   const [reservingHold, setReservingHold] = useState(false);
   const [releasingHold, setReleasingHold] = useState(false);
   const [confirmingOrder, setConfirmingOrder] = useState(false);
+  const [rzpOpen, setRzpOpen] = useState(false);
+  const [rzpPurpose, setRzpPurpose] = useState<
+    'WALLET_RECHARGE' | 'ORDER_PAYMENT'
+  >('ORDER_PAYMENT');
+  const [rzpAmountInr, setRzpAmountInr] = useState(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const autoExpiredHoldRef = useRef<Set<string>>(new Set());
 
@@ -144,6 +159,7 @@ export function StudentCheckout({
     const unsubSlots = subscribeDateSlots(dateKey, setPersistedSlots, () => {});
     const unsubQueue = subscribeQueueState(setQueueState, () => {});
     const unsubHolds = subscribeStudentPaymentHolds(uid, setHolds, () => {});
+    const unsubWallet = subscribeStudentWallet(uid, setWallet, () => {});
 
     return () => {
       unsubMenu();
@@ -151,6 +167,7 @@ export function StudentCheckout({
       unsubSlots();
       unsubQueue();
       unsubHolds();
+      unsubWallet();
     };
   }, [dateKey, uid]);
 
@@ -269,6 +286,10 @@ export function StudentCheckout({
           0,
           live?.bufferMinutes ?? entry.bufferMinutes ?? 2
         ),
+        cancelCutoffMinutes:
+          live?.cancelCutoffMinutes ?? entry.cancelCutoffMinutes ?? 30,
+        cancelCutoffMode:
+          live?.cancelCutoffMode ?? entry.cancelCutoffMode ?? 'minutes',
       };
     });
   }, [cartItems, menuLookup]);
@@ -409,12 +430,21 @@ export function StudentCheckout({
     }
   };
 
-  const handleConfirmOrder = async () => {
-    if (!activeHold) {
-      toast.error('Reserve your 15-minute hold first.');
-      return;
-    }
+  const walletBalance = wallet?.balance ?? 0;
+  const walletInsufficient =
+    Boolean(activeHold) &&
+    paymentMethod === 'CAMPUS_WALLET' &&
+    activeHold!.totalAmount > walletBalance;
+  const walletShortfall = activeHold
+    ? Math.max(0, activeHold.totalAmount - walletBalance)
+    : 0;
 
+  const finalizeOrderPlacement = async (
+    method: PaymentMethod,
+    gatewayOrderId?: string,
+    gatewayPaymentId?: string
+  ) => {
+    if (!activeHold) return;
     setConfirmingOrder(true);
     try {
       const res = await confirmOrderWithHoldTransaction({
@@ -425,7 +455,9 @@ export function StudentCheckout({
         idempotencyKey: activeHold.idempotencyKey,
         mode: activeHold.mode,
         slotId: activeHold.slotId,
-        paymentMethod,
+        paymentMethod: method,
+        gatewayOrderId,
+        gatewayPaymentId,
       });
       clearCart();
       toast.success(
@@ -441,6 +473,62 @@ export function StudentCheckout({
     } finally {
       setConfirmingOrder(false);
     }
+  };
+
+  const handleConfirmOrder = async () => {
+    if (!activeHold) {
+      toast.error('Reserve your 15-minute hold first.');
+      return;
+    }
+
+    if (paymentMethod === 'RAZORPAY_TEST') {
+      if (activeHold.totalAmount <= 0) {
+        await finalizeOrderPlacement('RAZORPAY_TEST');
+        return;
+      }
+      setRzpPurpose('ORDER_PAYMENT');
+      setRzpAmountInr(activeHold.totalAmount);
+      setRzpOpen(true);
+      return;
+    }
+
+    if (walletInsufficient) {
+      toast.error('Insufficient Campus Wallet balance', {
+        description: `Add ₹${walletShortfall} or switch to Razorpay Test / Pay at Counter.`,
+      });
+      return;
+    }
+
+    await finalizeOrderPlacement(paymentMethod);
+  };
+
+  const handleQuickWalletRechargeOpen = () => {
+    const suggested = Math.max(100, Math.ceil(walletShortfall / 50) * 50);
+    setRzpPurpose('WALLET_RECHARGE');
+    setRzpAmountInr(suggested);
+    setRzpOpen(true);
+  };
+
+  const handleRazorpayVerified = async (result: RazorpayVerifiedResult) => {
+    if (result.purpose === 'WALLET_RECHARGE') {
+      const res = await rechargeWalletWithRazorpayTest({
+        uid,
+        studentName,
+        amountInr: result.amountInr,
+        gatewayOrderId: result.gatewayOrderId,
+        gatewayPaymentId: result.gatewayPaymentId,
+      });
+      toast.success(`Campus Wallet recharged by ₹${result.amountInr}`, {
+        description: `New balance: ₹${res.newBalance}`,
+      });
+      return;
+    }
+
+    await finalizeOrderPlacement(
+      'RAZORPAY_TEST',
+      result.gatewayOrderId,
+      result.gatewayPaymentId
+    );
   };
 
   if (cartItems.length === 0 && !activeHold) {
@@ -461,6 +549,12 @@ export function StudentCheckout({
           </Button>
           <Button asChild variant="outline">
             <Link href="/student/orders">View Active Orders</Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/student/wallet">
+              <Wallet className="h-4 w-4 text-[#2F9E44]" />
+              <span>Campus Wallet (₹{walletBalance})</span>
+            </Link>
           </Button>
         </div>
       </Card>
@@ -488,6 +582,12 @@ export function StudentCheckout({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link href="/student/wallet">
+            <Badge variant="success" className="cursor-pointer py-1.5 px-3">
+              <Wallet className="h-3.5 w-3.5" />
+              <span>Wallet: ₹{walletBalance}</span>
+            </Badge>
+          </Link>
           <Badge variant="info">Shift {shift} Slots Only</Badge>
           {checkoutIdempotencyKey && (
             <Badge variant="neutral" className="font-mono text-[11px]">
@@ -915,27 +1015,37 @@ export function StudentCheckout({
                 </div>
               ) : (
                 <div className="space-y-4 border-t border-[var(--mealo-border)] pt-4">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
-                    Select Payment Method
-                  </p>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
+                      Select Payment Method
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleQuickWalletRechargeOpen}
+                      className="text-xs font-semibold text-[#2F9E44] hover:underline"
+                    >
+                      + Top Up Wallet
+                    </button>
+                  </div>
+
                   <div className="grid gap-2">
                     {[
                       {
                         id: 'CAMPUS_WALLET' as PaymentMethod,
-                        label: 'Campus Wallet',
-                        sub: 'Instant verified student debit',
+                        label: `Campus Wallet (₹${walletBalance})`,
+                        sub: 'Instant verified debit & instant cancellation refund',
                         icon: Wallet,
                       },
                       {
-                        id: 'UPI' as PaymentMethod,
-                        label: 'UPI Instant',
-                        sub: 'Verified UPI campus settle',
+                        id: 'RAZORPAY_TEST' as PaymentMethod,
+                        label: 'Razorpay Test Mode (UPI / Card)',
+                        sub: 'Server-verified test payment with instant wallet refund',
                         icon: CreditCard,
                       },
                       {
                         id: 'COUNTER_HOLD' as PaymentMethod,
                         label: 'Pay at Counter (Hold Confirmed)',
-                        sub: 'Reserve order & pay at pickup desk',
+                        sub: 'Reserve slot & pay cash/UPI at pickup desk',
                         icon: Clock,
                       },
                     ].map((opt) => {
@@ -969,12 +1079,41 @@ export function StudentCheckout({
                     })}
                   </div>
 
+                  {walletInsufficient && (
+                    <div className="flex flex-col gap-2 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3 text-xs text-[#B45309] dark:text-[#FBBF24]">
+                      <span>
+                        Wallet balance ₹{walletBalance} is short by ₹{walletShortfall} for this order.
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={handleQuickWalletRechargeOpen}
+                        >
+                          Recharge via Razorpay Test
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setPaymentMethod('RAZORPAY_TEST')}
+                        >
+                          Pay via Razorpay Directly
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
                   <Button
                     type="button"
                     size="lg"
                     variant="accent"
                     className="w-full"
-                    disabled={confirmingOrder || holdRemainingMs <= 0}
+                    disabled={
+                      confirmingOrder ||
+                      holdRemainingMs <= 0 ||
+                      walletInsufficient
+                    }
                     onClick={handleConfirmOrder}
                   >
                     {confirmingOrder ? (
@@ -985,7 +1124,9 @@ export function StudentCheckout({
                     <span>
                       {confirmingOrder
                         ? 'Signing QR & Placing Order...'
-                        : `Confirm & Place Order · ₹${activeHold.totalAmount}`}
+                        : paymentMethod === 'RAZORPAY_TEST'
+                          ? `Pay ₹${activeHold.totalAmount} via Razorpay Test`
+                          : `Confirm & Place Order · ₹${activeHold.totalAmount}`}
                     </span>
                   </Button>
                 </div>
@@ -994,6 +1135,21 @@ export function StudentCheckout({
           </Card>
         </div>
       </div>
+
+      <RazorpayTestModal
+        open={rzpOpen}
+        onOpenChange={setRzpOpen}
+        firebaseUser={firebaseUser}
+        studentName={studentName}
+        amountInr={rzpAmountInr}
+        purpose={rzpPurpose}
+        description={
+          rzpPurpose === 'WALLET_RECHARGE'
+            ? `Add ₹${rzpAmountInr} to Mealo Campus Wallet`
+            : `Order Payment · ${activeHold?.mode ?? mode}`
+        }
+        onVerified={handleRazorpayVerified}
+      />
     </div>
   );
 }

@@ -3,21 +3,24 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Clock, GraduationCap, Leaf, LogOut, QrCode, Utensils } from 'lucide-react';
+import { Clock, GraduationCap, LogOut, QrCode, Utensils, Wallet } from 'lucide-react';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
+import { NotificationPreferencesPanel } from '@/components/common/NotificationPreferencesPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getRoleHomePath } from '@/lib/domain/auth';
 import { fetchRoleProfile } from '@/lib/firebase/authService';
-import type { StudentDoc } from '@/types/firestore';
+import { subscribeStudentWallet } from '@/lib/firebase/walletService';
+import type { StudentDoc, WalletDoc } from '@/types/firestore';
 
 export default function StudentPortalPage() {
   const router = useRouter();
   const { user, profile, authReady, logout } = useFirebase();
   const [studentDoc, setStudentDoc] = useState<StudentDoc | null>(null);
+  const [wallet, setWallet] = useState<WalletDoc | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(true);
 
   useEffect(() => {
@@ -35,6 +38,13 @@ export default function StudentPortalPage() {
       .then((doc) => setStudentDoc(doc))
       .catch(() => setStudentDoc(null))
       .finally(() => setLoadingDoc(false));
+
+    const unsubWallet = subscribeStudentWallet(
+      profile.uid,
+      setWallet,
+      () => {}
+    );
+    return () => unsubWallet();
   }, [authReady, user, profile, router]);
 
   return (
@@ -78,6 +88,12 @@ export default function StudentPortalPage() {
                     <Link href="/student/menu">
                       <Utensils className="h-4 w-4" />
                       <span>Browse Menu</span>
+                    </Link>
+                  </Button>
+                  <Button asChild variant="outline">
+                    <Link href="/student/wallet">
+                      <Wallet className="h-4 w-4 text-[#2F9E44]" />
+                      <span>Wallet · ₹{wallet?.balance ?? 0}</span>
                     </Link>
                   </Button>
                   <Button asChild variant="accent">
@@ -155,15 +171,23 @@ export default function StudentPortalPage() {
                 <Card className="p-5">
                   <CardHeader className="p-0 pb-2">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
-                      <Leaf className="h-4 w-4" />
-                      <span>Campus Eco Score</span>
+                      <Wallet className="h-4 w-4" />
+                      <span>Campus Wallet &amp; Eco</span>
                     </div>
                     <CardTitle className="text-lg">
-                      {studentDoc?.ecoPoints ?? 0} Eco Points
+                      ₹{wallet?.balance ?? 0} · {studentDoc?.ecoPoints ?? 0} Eco Pts
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="p-0 text-sm text-[var(--mealo-muted)]">
-                    Earn zero-waste dining credits every time you pick up on time and return clean trays.
+                  <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
+                    <p>
+                      Top up via Razorpay Test, pay quickly, and receive instant cancellation refunds.
+                    </p>
+                    <Link
+                      href="/student/wallet"
+                      className="inline-flex text-sm font-semibold text-[#2F9E44] hover:underline"
+                    >
+                      Open Wallet, Payments &amp; Refunds →
+                    </Link>
                   </CardContent>
                 </Card>
               </div>
@@ -187,6 +211,8 @@ export default function StudentPortalPage() {
                 </Button>
               </div>
             </Card>
+
+            <NotificationPreferencesPanel uid={profile.uid} role="student" />
           </div>
         )}
       </main>

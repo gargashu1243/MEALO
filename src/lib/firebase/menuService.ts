@@ -25,6 +25,7 @@ import {
   type MenuItemFormInput,
 } from '@/lib/domain/menu';
 import { MENU_SEED_ITEMS } from '@/lib/domain/menuSeed';
+import { emitNotificationEvent } from '@/lib/firebase/notificationService';
 import type {
   AuditLogDoc,
   AvailabilityStatus,
@@ -277,6 +278,19 @@ export async function staffUpdateItemAvailability(params: {
 
   try {
     await batch.commit();
+    if (status === 'UNAVAILABLE') {
+      void emitNotificationEvent({
+        eventType: 'ITEM_UNAVAILABLE',
+        actorUid: actor.uid,
+        recipientUid: 'ROLE_STUDENT_BROADCAST',
+        targetRole: 'student_broadcast',
+        linkPath: '/student/menu',
+        variables: {
+          itemName: item.name,
+          slotTime: slotKey ?? 'All upcoming orders',
+        },
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `menu_items/${item.id}`);
   }

@@ -2,7 +2,12 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { MenuItemDoc, PreBookingType, PrepType } from '@/types/firestore';
+import type {
+  CancelCutoffMode,
+  MenuItemDoc,
+  PreBookingType,
+  PrepType,
+} from '@/types/firestore';
 import { getEffectiveItemAvailability } from '@/lib/domain/menu';
 
 export interface CartItem {
@@ -17,6 +22,8 @@ export interface CartItem {
   batchSize?: number;
   batchTimeMinutes?: number;
   bufferMinutes?: number;
+  cancelCutoffMinutes?: number;
+  cancelCutoffMode?: CancelCutoffMode;
   limitedQtyRemaining?: number;
 }
 
@@ -101,6 +108,8 @@ export const useCartStore = create<CartStoreState>()(
                     batchSize: item.batchSize,
                     batchTimeMinutes: item.batchTimeMinutes,
                     bufferMinutes: item.bufferMinutes,
+                    cancelCutoffMinutes: item.cancelCutoffMinutes,
+                    cancelCutoffMode: item.cancelCutoffMode,
                     limitedQtyRemaining: maxQty,
                   }
                 : c
@@ -125,6 +134,8 @@ export const useCartStore = create<CartStoreState>()(
               batchSize: item.batchSize,
               batchTimeMinutes: item.batchTimeMinutes,
               bufferMinutes: item.bufferMinutes,
+              cancelCutoffMinutes: item.cancelCutoffMinutes,
+              cancelCutoffMode: item.cancelCutoffMode,
               limitedQtyRemaining: maxQty,
             },
           ],

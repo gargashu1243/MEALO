@@ -1,11 +1,21 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Clock, LogOut, Shield, Utensils } from 'lucide-react';
+import {
+  Bell,
+  Clock,
+  LogOut,
+  Receipt,
+  Shield,
+  Users,
+  Utensils,
+} from 'lucide-react';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
+import { AdminFinanceAndCancellationsPanel } from '@/components/admin/AdminFinanceAndCancellationsPanel';
+import { AdminNotificationsPanel } from '@/components/admin/AdminNotificationsPanel';
 import { AdminUsersPanel } from '@/components/admin/AdminUsersPanel';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +25,7 @@ import { getRoleHomePath } from '@/lib/domain/auth';
 export default function AdminPortalPage() {
   const router = useRouter();
   const { user, profile, authReady, logout } = useFirebase();
+  const [section, setSection] = useState<'users' | 'finance' | 'notifications'>('users');
 
   useEffect(() => {
     if (!authReady) return;
@@ -83,7 +94,46 @@ export default function AdminPortalPage() {
               </div>
             </div>
 
-            <AdminUsersPanel actorUid={profile.uid} />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant={section === 'users' ? 'default' : 'outline'}
+                onClick={() => setSection('users')}
+              >
+                <Users className="h-4 w-4" />
+                <span>Users, Staff &amp; Audit Logs</span>
+              </Button>
+              <Button
+                type="button"
+                variant={section === 'finance' ? 'default' : 'outline'}
+                onClick={() => setSection('finance')}
+              >
+                <Receipt className="h-4 w-4" />
+                <span>Cancellations, Payments &amp; Refunds</span>
+              </Button>
+              <Button
+                type="button"
+                variant={section === 'notifications' ? 'default' : 'outline'}
+                onClick={() => setSection('notifications')}
+              >
+                <Bell className="h-4 w-4" />
+                <span>Notifications &amp; Templates (EN/HI)</span>
+              </Button>
+            </div>
+
+            {section === 'users' ? (
+              <AdminUsersPanel actorUid={profile.uid} />
+            ) : section === 'finance' ? (
+              <AdminFinanceAndCancellationsPanel
+                adminUid={profile.uid}
+                adminName={profile.displayName}
+              />
+            ) : (
+              <AdminNotificationsPanel
+                adminUid={profile.uid}
+                adminName={profile.displayName}
+              />
+            )}
           </div>
         )}
       </main>

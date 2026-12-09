@@ -27,6 +27,8 @@ import {
   type CampusShiftNum,
   type MaterializedSlot,
 } from '@/lib/domain/slots';
+import { roundCurrency } from '@/lib/domain/cancellation';
+import { emitNotificationEvent } from '@/lib/firebase/notificationService';
 import type {
   OrderDoc,
   OrderItemSnapshot,
@@ -35,6 +37,7 @@ import type {
   PaymentMethod,
   QueueStateDoc,
   TimeSlotDoc,
+  WalletDoc,
 } from '@/types/firestore';
 
 export const PAYMENT_HOLD_MINUTES = 15;
@@ -261,7 +264,7 @@ export async function createPaymentHoldTransaction(params: {
         mode,
         shift,
         items,
-        totalAmount,
+        totalAmount: roundCurrency(totalAmount),
         status: 'HELD',
         holdExpiresAt: Timestamp.fromMillis(holdExpiresAtMs),
         createdAt: serverTimestamp(),
@@ -322,7 +325,7 @@ export async function releasePaymentHoldTransaction(params: {
 
       if (slotRef && slotSnap && slotSnap.exists()) {
         const slot = slotSnap.data() as TimeSlotDoc;
-        if (slot.status === 'OPEN' && slot.bookedCount > 0) {
+        if (slot.bookedCount > 0) {
           const nextBooked = slot.bookedCount - 1;
           tx.update(slotRef, {
             bookedCount: nextBooked,
@@ -379,6 +382,8 @@ export async function confirmOrderWithHoldTransaction(params: {
   mode: OrderMode;
   slotId?: string;
   paymentMethod: PaymentMethod;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
 }): Promise<{ orderId: string; deduplicated: boolean }> {
   const {
     firebaseUser,
@@ -389,6 +394,8 @@ export async function confirmOrderWithHoldTransaction(params: {
     mode,
     slotId,
     paymentMethod,
+    gatewayOrderId,
+    gatewayPaymentId,
   } = params;
 
   if (mode === 'PRE_ORDER' && !slotId) {
@@ -398,6 +405,7 @@ export async function confirmOrderWithHoldTransaction(params: {
   const holdRef = doc(db, 'payment_holds', holdId);
   const idemRef = doc(db, 'idempotency_keys', idempotencyKey);
   const queueRef = doc(db, 'queue_state', 'live');
+  const walletRef = doc(db, 'wallets', firebaseUser.uid);
 
   const preSigned = await requestSignedOrderCredentials({
     firebaseUser,
@@ -407,11 +415,26 @@ export async function confirmOrderWithHoldTransaction(params: {
   });
 
   const orderRef = doc(db, 'orders', preSigned.orderId);
+  const paymentId = createRandomId('pay');
+  const paymentRef = doc(db, 'payments', paymentId);
+  const wtxId = createRandomId('wtx');
+  const wtxRef = doc(db, 'wallet_transactions', wtxId);
   const auditId = createRandomId('aud');
   const auditRef = doc(db, 'audit_logs', auditId);
 
+  const safeStudentName = (() => {
+    const cleaned = studentName.trim().slice(0, 80);
+    return cleaned.length >= 2 ? cleaned : 'Campus Student';
+  })();
+
   try {
-    return await runTransaction(db, async (tx) => {
+    let placedNotifMeta: {
+      totalAmount: number;
+      mode: OrderMode;
+      etaText: string;
+    } | null = null;
+
+    const txResult = await runTransaction(db, async (tx) => {
       const idemSnap = await tx.get(idemRef);
       if (idemSnap.exists()) {
         const idemData = idemSnap.data() as {
@@ -449,29 +472,94 @@ export async function confirmOrderWithHoldTransaction(params: {
         hold.mode === 'PRE_ORDER' && hold.slotId
           ? doc(db, 'time_slots', hold.slotId)
           : null;
-      const slotSnap = slotRef ? await tx.get(slotRef) : null;
-      const queueSnap =
-        hold.mode === 'INSTANT' ? await tx.get(queueRef) : null;
+
+      const [slotSnap, queueSnap, walletSnap] = await Promise.all([
+        slotRef ? tx.get(slotRef) : Promise.resolve(null),
+        hold.mode === 'INSTANT' ? tx.get(queueRef) : Promise.resolve(null),
+        paymentMethod === 'CAMPUS_WALLET'
+          ? tx.get(walletRef)
+          : Promise.resolve(null),
+      ]);
+
+      const orderAmount = roundCurrency(hold.totalAmount);
+
+      if (paymentMethod === 'CAMPUS_WALLET' && orderAmount > 0) {
+        if (!walletSnap || !walletSnap.exists()) {
+          throw new Error(
+            'Campus Wallet balance is ₹0. Recharge via Razorpay Test or choose another payment method.'
+          );
+        }
+        const wallet = walletSnap.data() as WalletDoc;
+        if (wallet.balance < orderAmount) {
+          throw new Error(
+            `Insufficient Campus Wallet balance (₹${wallet.balance} available, ₹${orderAmount} needed). Recharge now or pay via Razorpay Test.`
+          );
+        }
+
+        const nextBalance = roundCurrency(wallet.balance - orderAmount);
+        const nextSpent = roundCurrency(wallet.totalSpent + orderAmount);
+
+        tx.update(walletRef, {
+          balance: nextBalance,
+          totalSpent: nextSpent,
+          lastOrderId: preSigned.orderId,
+          updatedAt: serverTimestamp(),
+        });
+
+        tx.set(wtxRef, {
+          id: wtxId,
+          userId: firebaseUser.uid,
+          type: 'ORDER_PAYMENT',
+          amount: orderAmount,
+          balanceAfter: nextBalance,
+          referenceId: preSigned.orderId,
+          description: `Paid for Token ${preSigned.tokenNumber} (${hold.mode})`,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      const isCounterHold = paymentMethod === 'COUNTER_HOLD';
+
+      const paymentPayload: Record<string, unknown> = {
+        id: paymentId,
+        userId: firebaseUser.uid,
+        userName: safeStudentName,
+        purpose: 'ORDER_PAYMENT',
+        method: paymentMethod,
+        status: isCounterHold ? 'PENDING_COUNTER' : 'PAID',
+        amount: orderAmount,
+        orderId: preSigned.orderId,
+        tokenNumber: preSigned.tokenNumber,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (gatewayOrderId) paymentPayload.gatewayOrderId = gatewayOrderId;
+      if (gatewayPaymentId) paymentPayload.gatewayPaymentId = gatewayPaymentId;
+      tx.set(paymentRef, paymentPayload);
 
       const orderPayload: Record<string, unknown> = {
         id: preSigned.orderId,
         userId: firebaseUser.uid,
-        studentName: studentName.trim().slice(0, 80) || 'Campus Student',
+        studentName: safeStudentName,
         tokenNumber: preSigned.tokenNumber,
         qrToken: preSigned.qrToken,
         mode: hold.mode,
+        orderChannel: 'ONLINE',
         items: hold.items,
-        totalAmount: hold.totalAmount,
+        totalAmount: orderAmount,
         status: 'PLACED',
         shift,
         idempotencyKey,
         paymentHoldId: holdId,
+        paymentId,
         paymentMethod,
-        paymentStatus:
-          paymentMethod === 'COUNTER_HOLD' ? 'HOLD_CONFIRMED' : 'PAID',
+        paymentStatus: isCounterHold ? 'HOLD_CONFIRMED' : 'PAID',
+        refundStatus: isCounterHold ? 'NOT_APPLICABLE' : 'NONE',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
+
+      let etaSummary = 'Instant Queue';
 
       if (hold.mode === 'PRE_ORDER') {
         if (!slotSnap || !slotSnap.exists()) {
@@ -495,6 +583,8 @@ export async function confirmOrderWithHoldTransaction(params: {
         orderPayload.slotStartTime = Timestamp.fromMillis(slotStartMs);
         orderPayload.slotEndTime = Timestamp.fromMillis(slotEndMs);
         orderPayload.kitchenStartTime = Timestamp.fromMillis(kitchenStartMs);
+        orderPayload.readyByTime = Timestamp.fromMillis(slotStartMs);
+        etaSummary = `Slot ${liveSlot.startTime}–${liveSlot.endTime}`;
       } else {
         const currentQueue = queueSnap?.exists()
           ? (queueSnap.data() as QueueStateDoc)
@@ -506,6 +596,10 @@ export async function confirmOrderWithHoldTransaction(params: {
         const eta = calculateCartInstantEta(queueWaitMinutes, hold.items);
         orderPayload.etaMinMinutes = eta.minMinutes;
         orderPayload.etaMaxMinutes = eta.maxMinutes;
+        orderPayload.readyByTime = Timestamp.fromMillis(
+          Date.now() + eta.maxMinutes * 60_000
+        );
+        etaSummary = `ETA ${eta.minMinutes}–${eta.maxMinutes} min`;
 
         tx.set(queueRef, {
           id: 'live',
@@ -517,6 +611,12 @@ export async function confirmOrderWithHoldTransaction(params: {
           updatedAt: serverTimestamp(),
         });
       }
+
+      placedNotifMeta = {
+        totalAmount: orderAmount,
+        mode: hold.mode,
+        etaText: etaSummary,
+      };
 
       tx.set(orderRef, orderPayload);
       tx.update(holdRef, {
@@ -534,18 +634,44 @@ export async function confirmOrderWithHoldTransaction(params: {
       tx.set(auditRef, {
         id: auditId,
         actorId: firebaseUser.uid,
-        actorName: studentName.trim().slice(0, 80) || 'Student',
+        actorName: safeStudentName,
         actorRole: 'student',
         action: 'ORDER_PLACED',
         targetCollection: 'orders',
         targetId: preSigned.orderId,
-        summary: `Placed ${hold.mode} order ${preSigned.tokenNumber} (₹${hold.totalAmount})`,
+        summary: `Placed ${hold.mode} order ${preSigned.tokenNumber} via ${paymentMethod} (₹${orderAmount})`,
         afterStatus: 'PLACED',
         createdAt: serverTimestamp(),
       });
 
       return { orderId: preSigned.orderId, deduplicated: false };
     });
+
+    if (!txResult.deduplicated && placedNotifMeta) {
+      const meta = placedNotifMeta as {
+        totalAmount: number;
+        mode: OrderMode;
+        etaText: string;
+      };
+      void emitNotificationEvent({
+        eventType: 'PLACED',
+        actorUid: firebaseUser.uid,
+        recipientUid: firebaseUser.uid,
+        orderId: preSigned.orderId,
+        tokenNumber: preSigned.tokenNumber,
+        orderStatus: 'PLACED',
+        linkPath: `/student/orders?orderId=${preSigned.orderId}`,
+        deterministicEventId: `evt-placed-${preSigned.orderId}`,
+        variables: {
+          tokenNumber: preSigned.tokenNumber,
+          mode: meta.mode === 'PRE_ORDER' ? 'Pre-Order' : 'Instant',
+          totalAmount: meta.totalAmount,
+          etaText: meta.etaText,
+        },
+      });
+    }
+
+    return txResult;
   } catch (err) {
     if (
       err instanceof Error &&
@@ -558,102 +684,5 @@ export async function confirmOrderWithHoldTransaction(params: {
       OperationType.CREATE,
       `orders/${preSigned.orderId}`
     );
-  }
-}
-
-export async function studentCancelPlacedOrder(params: {
-  order: OrderDoc;
-  actorUid: string;
-  actorName: string;
-  reason?: string;
-}): Promise<void> {
-  const { order, actorUid, actorName, reason } = params;
-  const orderRef = doc(db, 'orders', order.id);
-  const queueRef = doc(db, 'queue_state', 'live');
-  const auditId = createRandomId('aud');
-  const auditRef = doc(db, 'audit_logs', auditId);
-
-  try {
-    await runTransaction(db, async (tx) => {
-      const orderSnap = await tx.get(orderRef);
-      if (!orderSnap.exists()) {
-        throw new Error('Order not found.');
-      }
-      const liveOrder = orderSnap.data() as OrderDoc;
-      if (liveOrder.status !== 'PLACED') {
-        throw new Error(
-          'Only orders still in PLACED state can be self-cancelled.'
-        );
-      }
-
-      const slotRef =
-        liveOrder.mode === 'PRE_ORDER' && liveOrder.slotId
-          ? doc(db, 'time_slots', liveOrder.slotId)
-          : null;
-      const slotSnap = slotRef ? await tx.get(slotRef) : null;
-      const queueSnap =
-        liveOrder.mode === 'INSTANT' ? await tx.get(queueRef) : null;
-
-      tx.update(orderRef, {
-        status: 'CANCELLED',
-        cancelledBy: actorUid,
-        cancelledAt: serverTimestamp(),
-        cancelReason: (reason?.trim() || 'Cancelled by student before prep').slice(
-          0,
-          240
-        ),
-        updatedAt: serverTimestamp(),
-      });
-
-      if (slotRef && slotSnap && slotSnap.exists()) {
-        const slot = slotSnap.data() as TimeSlotDoc;
-        if (slot.status === 'OPEN' && slot.bookedCount > 0) {
-          const nextBooked = slot.bookedCount - 1;
-          tx.update(slotRef, {
-            bookedCount: nextBooked,
-            alertLevel: getCapacityAlertLevel(nextBooked, slot.onlineCapacity),
-            updatedAt: serverTimestamp(),
-            updatedBy: actorUid,
-          });
-        }
-      }
-
-      if (liveOrder.mode === 'INSTANT' && queueSnap && queueSnap.exists()) {
-        const q = queueSnap.data() as QueueStateDoc;
-        if (q.activeOrderCount > 0) {
-          const avgPrep = Math.min(q.totalPendingPrepMinutes, 10);
-          tx.update(queueRef, {
-            activeOrderCount: Math.max(0, q.activeOrderCount - 1),
-            totalPendingPrepMinutes: Math.max(
-              0,
-              q.totalPendingPrepMinutes - avgPrep
-            ),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      tx.set(auditRef, {
-        id: auditId,
-        actorId: actorUid,
-        actorName: actorName.slice(0, 80),
-        actorRole: 'student',
-        action: 'ORDER_CANCELLED',
-        targetCollection: 'orders',
-        targetId: liveOrder.id,
-        summary: `Student cancelled order ${liveOrder.tokenNumber}`,
-        beforeStatus: 'PLACED',
-        afterStatus: 'CANCELLED',
-        createdAt: serverTimestamp(),
-      });
-    });
-  } catch (err) {
-    if (
-      err instanceof Error &&
-      !err.message.includes('Missing or insufficient permissions')
-    ) {
-      throw err;
-    }
-    handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
   }
 }
