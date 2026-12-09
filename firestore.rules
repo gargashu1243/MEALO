@@ -281,7 +281,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'date', 'startTime', 'endTime', 'startTimestamp', 'endTimestamp',
-          'totalCapacity', 'walkInReserveCount', 'onlineCapacity',
+          'shift', 'totalCapacity', 'walkInReserveCount', 'onlineCapacity',
           'bookedCount', 'walkInCount', 'status', 'alertLevel', 'updatedAt', 'updatedBy'
         ])
         && isValidId(data.id)
@@ -290,6 +290,7 @@ service cloud.firestore {
         && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^\\d{2}:\\d{2}$')
         && data.startTimestamp is timestamp
         && data.endTimestamp is timestamp
+        && (!('shift' in data) || (data.shift is int && (data.shift == 1 || data.shift == 2)))
         && data.totalCapacity is int && data.totalCapacity >= 1 && data.totalCapacity <= 5000
         && data.walkInReserveCount is int && data.walkInReserveCount >= 0
         && data.onlineCapacity is int && data.onlineCapacity >= 0
@@ -315,7 +316,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'studentName', 'tokenNumber', 'qrToken',
-          'mode', 'items', 'totalAmount', 'status',
+          'mode', 'items', 'totalAmount', 'status', 'shift',
+          'idempotencyKey', 'paymentHoldId', 'paymentMethod', 'paymentStatus',
           'slotId', 'slotStartTime', 'slotEndTime', 'kitchenStartTime',
           'etaMinMinutes', 'etaMaxMinutes',
           'createdAt', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
@@ -332,10 +334,17 @@ service cloud.firestore {
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
         && data.items[0] is map
         && data.items[0].keys().hasAll(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
+        && data.items[0].keys().hasOnly(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
         && isValidId(data.items[0].itemId)
+        && data.items[0].name is string && data.items[0].name.size() >= 1 && data.items[0].name.size() <= 120
         && data.items[0].qty is int && data.items[0].qty >= 1 && data.items[0].qty <= 100
         && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 100000
         && data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED']
+        && (!('shift' in data) || (data.shift is int && (data.shift == 1 || data.shift == 2)))
+        && (!('idempotencyKey' in data) || isValidId(data.idempotencyKey))
+        && (!('paymentHoldId' in data) || isValidId(data.paymentHoldId))
+        && (!('paymentMethod' in data) || data.paymentMethod in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD'])
+        && (!('paymentStatus' in data) || data.paymentStatus in ['PAID', 'HOLD_CONFIRMED'])
         && isOptionalString(data, 'slotId', 128)
         && isOptionalTimestamp(data, 'slotStartTime')
         && isOptionalTimestamp(data, 'slotEndTime')
@@ -368,6 +377,11 @@ service cloud.firestore {
         && inc.items == ext.items
         && inc.totalAmount == ext.totalAmount
         && inc.createdAt == ext.createdAt
+        && sameOptionalField(inc, ext, 'shift')
+        && sameOptionalField(inc, ext, 'idempotencyKey')
+        && sameOptionalField(inc, ext, 'paymentHoldId')
+        && sameOptionalField(inc, ext, 'paymentMethod')
+        && sameOptionalField(inc, ext, 'paymentStatus')
         && sameOptionalField(inc, ext, 'slotId')
         && sameOptionalField(inc, ext, 'slotStartTime')
         && sameOptionalField(inc, ext, 'slotEndTime')
@@ -473,6 +487,22 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidWindowList(data, field) {
+      return !(field in data) || (
+        data[field] is list
+        && data[field].size() <= 12
+        && (data[field].size() == 0 || (
+          data[field][0] is map
+          && data[field][0].keys().hasAll(['shift', 'startTime', 'endTime', 'capacity'])
+          && data[field][0].keys().hasOnly(['shift', 'startTime', 'endTime', 'capacity'])
+          && data[field][0].shift is int && (data[field][0].shift == 1 || data[field][0].shift == 2)
+          && data[field][0].startTime is string && data[field][0].startTime.size() == 5 && data[field][0].startTime.matches('^\\d{2}:\\d{2}$')
+          && data[field][0].endTime is string && data[field][0].endTime.size() == 5 && data[field][0].endTime.matches('^\\d{2}:\\d{2}$')
+          && data[field][0].capacity is int && data[field][0].capacity >= 1 && data[field][0].capacity <= 2000
+        ))
+      );
+    }
+
     function isValidCanteenSettings(data) {
       return data.keys().hasAll([
           'id', 'slotIntervalMinutes', 'walkInReservePercent',
@@ -482,7 +512,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'slotIntervalMinutes', 'walkInReservePercent',
           'readyExpiryMinutes', 'staffUndoSeconds',
-          'alertThreshold80', 'alertThreshold100', 'updatedBy', 'updatedAt'
+          'alertThreshold80', 'alertThreshold100',
+          'defaultSlotCapacity', 'shift1Windows', 'shift2Windows',
+          'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.slotIntervalMinutes is int && data.slotIntervalMinutes == 10
@@ -491,7 +523,62 @@ service cloud.firestore {
         && data.staffUndoSeconds is int && data.staffUndoSeconds == 30
         && (data.alertThreshold80 is float || data.alertThreshold80 is int)
         && (data.alertThreshold100 is float || data.alertThreshold100 is int)
+        && isOptionalInt(data, 'defaultSlotCapacity', 1, 2000)
+        && isValidWindowList(data, 'shift1Windows')
+        && isValidWindowList(data, 'shift2Windows')
         && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentHold(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'idempotencyKey', 'mode', 'shift',
+          'items', 'totalAmount', 'status', 'holdExpiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'idempotencyKey', 'mode', 'shift',
+          'slotId', 'items', 'totalAmount', 'status', 'orderId',
+          'holdExpiresAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isValidId(data.idempotencyKey)
+        && data.mode in ['INSTANT', 'PRE_ORDER']
+        && data.shift is int && (data.shift == 1 || data.shift == 2)
+        && isOptionalString(data, 'slotId', 128)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+        && data.items[0] is map
+        && data.items[0].keys().hasAll(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
+        && data.items[0].keys().hasOnly(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
+        && isValidId(data.items[0].itemId)
+        && data.items[0].name is string && data.items[0].name.size() >= 1 && data.items[0].name.size() <= 120
+        && data.items[0].qty is int && data.items[0].qty >= 1 && data.items[0].qty <= 100
+        && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 100000
+        && data.status in ['HELD', 'COMPLETED', 'RELEASED', 'EXPIRED']
+        && (!('orderId' in data) || isValidId(data.orderId))
+        && data.holdExpiresAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIdempotencyKey(data) {
+      return data.keys().hasAll(['key', 'userId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'userId', 'holdId', 'orderId', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.key)
+        && isValidId(data.userId)
+        && (!('holdId' in data) || isValidId(data.holdId))
+        && (!('orderId' in data) || isValidId(data.orderId))
+        && data.status in ['PENDING', 'COMPLETED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQueueState(data) {
+      return data.keys().hasAll(['id', 'activeOrderCount', 'totalPendingPrepMinutes', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'activeOrderCount', 'totalPendingPrepMinutes', 'updatedAt'])
+        && isValidId(data.id)
+        && data.activeOrderCount is int && data.activeOrderCount >= 0 && data.activeOrderCount <= 5000
+        && data.totalPendingPrepMinutes is int && data.totalPendingPrepMinutes >= 0 && data.totalPendingPrepMinutes <= 20000
         && data.updatedAt is timestamp;
     }
 
@@ -754,12 +841,22 @@ service cloud.firestore {
       allow get: if isValidId(slotId) && isSignedIn();
       allow list: if isSignedIn() && resource.data.status in ['OPEN', 'CLOSED'];
 
-      allow create: if isAdmin()
+      allow create: if isSignedIn()
         && isValidId(slotId)
         && isValidTimeSlot(incoming())
         && incoming().id == slotId
         && incoming().updatedBy == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isStaff()
+          || (isStudent()
+            && incoming().status == 'OPEN'
+            && incoming().bookedCount == 1
+            && incoming().walkInCount == 0
+            && incoming().totalCapacity >= 5
+            && incoming().totalCapacity <= 2000)
+        );
 
       allow update: if isSignedIn()
         && isValidId(slotId)
@@ -775,6 +872,18 @@ service cloud.firestore {
           || (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'walkInCount', 'alertLevel', 'updatedAt', 'updatedBy'
           ]))
+          || (isStudent()
+            && existing().status == 'OPEN'
+            && incoming().status == 'OPEN'
+            && incoming().totalCapacity == existing().totalCapacity
+            && incoming().walkInReserveCount == existing().walkInReserveCount
+            && incoming().onlineCapacity == existing().onlineCapacity
+            && incoming().walkInCount == existing().walkInCount
+            && (incoming().bookedCount == existing().bookedCount + 1
+              || incoming().bookedCount == existing().bookedCount - 1)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'bookedCount', 'alertLevel', 'updatedAt', 'updatedBy'
+            ]))
         );
 
       allow delete: if false;
@@ -794,7 +903,7 @@ service cloud.firestore {
         || isStaff()
         || (isStudent() && resource.data.userId == request.auth.uid);
 
-      // Student creates order (or via placeOrder Cloud Function)
+      // Student creates order inside atomic checkout transaction
       allow create: if isStudent()
         && isValidId(orderId)
         && isValidOrder(incoming())
@@ -806,8 +915,8 @@ service cloud.firestore {
         && (
           incoming().mode == 'INSTANT'
           || (('slotId' in incoming())
-            && exists(/databases/$(database)/documents/time_slots/$(incoming().slotId))
-            && get(/databases/$(database)/documents/time_slots/$(incoming().slotId)).data.status == 'OPEN')
+            && existsAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId))
+            && getAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId)).data.status == 'OPEN')
         );
 
       allow update: if isSignedIn()
@@ -926,12 +1035,20 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin() && resource.data.actorId is string;
 
-      allow create: if (isAdmin() || isStaff() || isCollector())
-        && isValidId(logId)
+      allow create: if isValidId(logId)
         && isValidAuditLog(incoming())
         && incoming().id == logId
         && incoming().actorId == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || isStaff()
+          || isCollector()
+          || (isStudent()
+            && incoming().actorRole == 'student'
+            && incoming().targetCollection == 'orders'
+            && incoming().action in ['ORDER_PLACED', 'ORDER_CANCELLED'])
+        );
 
       allow update, delete: if false;
     }
@@ -948,6 +1065,107 @@ service cloud.firestore {
         && isValidCanteenSettings(incoming())
         && incoming().id == settingId
         && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 11. PAYMENT HOLDS (15-Minute Checkout Reservation Holds)
+    // =========================================================================
+    match /payment_holds/{holdId} {
+      allow get: if isValidId(holdId) && (
+        isAdmin()
+        || (isStudent() && (resource == null || existing().userId == request.auth.uid))
+      );
+
+      allow list: if isAdmin()
+        || (isStudent() && resource.data.userId == request.auth.uid);
+
+      allow create: if isStudent()
+        && isValidId(holdId)
+        && isValidPaymentHold(incoming())
+        && incoming().id == holdId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'HELD'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().holdExpiresAt > request.time
+        && incoming().holdExpiresAt <= request.time + duration.value(16, 'm');
+
+      allow update: if isSignedIn()
+        && isValidId(holdId)
+        && isValidPaymentHold(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().mode == existing().mode
+        && incoming().shift == existing().shift
+        && incoming().items == existing().items
+        && incoming().totalAmount == existing().totalAmount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'HELD'
+        && (
+          isAdmin()
+          || (isStudent()
+            && existing().userId == request.auth.uid
+            && incoming().status in ['COMPLETED', 'RELEASED', 'EXPIRED']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'orderId', 'updatedAt'])
+            && (incoming().status != 'COMPLETED'
+              || (('orderId' in incoming()) && existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)))))
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 12. IDEMPOTENCY KEYS (Single-Execution Order Guarantee)
+    // =========================================================================
+    match /idempotency_keys/{keyId} {
+      allow get: if isValidId(keyId) && (
+        isAdmin()
+        || (isSignedIn() && (resource == null || existing().userId == request.auth.uid))
+      );
+
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isStudent()
+        && isValidId(keyId)
+        && isValidIdempotencyKey(incoming())
+        && incoming().key == keyId
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isStudent()
+        && isValidId(keyId)
+        && isValidIdempotencyKey(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().key == existing().key
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'PENDING'
+        && incoming().status == 'COMPLETED'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'holdId', 'orderId', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 13. LIVE QUEUE STATE (Non-PII Instant ETA Queue Counter)
+    // =========================================================================
+    match /queue_state/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if false;
+
+      allow create, update: if isSignedIn()
+        && isActiveUser()
+        && isValidId(docId)
+        && isValidQueueState(incoming())
+        && incoming().id == docId
         && incoming().updatedAt == request.time;
 
       allow delete: if false;

@@ -1,0 +1,60 @@
+'use client';
+
+import React, { useEffect } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft } from 'lucide-react';
+import { useFirebase } from '@/components/providers/FirebaseProvider';
+import { Navbar } from '@/components/common/Navbar';
+import { AdminSlotConfigurator } from '@/components/slots/AdminSlotConfigurator';
+import { Skeleton } from '@/components/ui/skeleton';
+import { getRoleHomePath } from '@/lib/domain/auth';
+
+export default function AdminSlotsPage() {
+  const router = useRouter();
+  const { user, profile, authReady } = useFirebase();
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user || !profile) {
+      router.replace('/login?redirect=/admin/slots');
+      return;
+    }
+    if (profile.role !== 'admin') {
+      router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+    }
+  }, [authReady, user, profile, router]);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
+      <Navbar />
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        {!authReady || !profile || profile.role !== 'admin' ? (
+          <div className="space-y-4">
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-72 w-full" />
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <Link
+                href="/admin"
+                className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-semibold text-[#2F9E44] hover:underline"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Back to Admin Console</span>
+              </Link>
+            </div>
+            <AdminSlotConfigurator
+              actor={{
+                uid: profile.uid,
+                name: profile.displayName,
+                role: 'admin',
+              }}
+            />
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

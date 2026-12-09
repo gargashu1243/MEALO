@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Loader2, LogOut, QrCode, Utensils } from 'lucide-react';
+import { Clock, KeyRound, Loader2, LogOut, QrCode, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
@@ -112,6 +112,12 @@ export default function StaffPortalPage() {
                       <span>Menu Availability</span>
                     </Link>
                   </Button>
+                  <Button asChild variant="accent" size="staff">
+                    <Link href="/staff/slots">
+                      <Clock className="h-4 w-4" />
+                      <span>Manage Slots</span>
+                    </Link>
+                  </Button>
                   <Button
                     type="button"
                     variant="outline"
@@ -187,8 +193,12 @@ export default function StaffPortalPage() {
                     Toggle item availability (Available, Limited qty, Unavailable) globally or per 10-minute break slot from{' '}
                     <Link href="/staff/menu" className="font-semibold text-[#2F9E44] hover:underline">
                       Menu Availability
+                    </Link>{' '}
+                    and manually open/close 10-minute slots or record walk-ins in{' '}
+                    <Link href="/staff/slots" className="font-semibold text-[#FF8A3D] hover:underline">
+                      Manage Slots
                     </Link>
-                    . Touch-friendly order queue buttons, 30-second undo, and QR handover scanner unlock in the next phase.
+                    .
                   </p>
                 </div>
               </div>

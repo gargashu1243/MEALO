@@ -622,6 +622,10 @@
           "type": "string",
           "format": "date-time"
         },
+        "shift": {
+          "type": "integer",
+          "description": "Campus dining shift (1 or 2)"
+        },
         "totalCapacity": {
           "type": "integer"
         },
@@ -727,6 +731,25 @@
             "CANCELLED",
             "EXPIRED"
           ]
+        },
+        "shift": {
+          "type": "integer"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "paymentHoldId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["CAMPUS_WALLET", "UPI", "COUNTER_HOLD"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["PAID", "HOLD_CONFIRMED"]
         },
         "slotId": {
           "type": "string",
@@ -1122,6 +1145,17 @@
         "alertThreshold100": {
           "type": "number"
         },
+        "defaultSlotCapacity": {
+          "type": "integer"
+        },
+        "shift1Windows": {
+          "type": "array",
+          "description": "Admin-configured Shift 1 interval windows"
+        },
+        "shift2Windows": {
+          "type": "array",
+          "description": "Admin-configured Shift 2 interval windows"
+        },
         "updatedBy": {
           "type": "string",
           "maxLength": 128
@@ -1142,6 +1176,145 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "PaymentHold": {
+      "title": "PaymentHold",
+      "description": "15-minute checkout payment hold reserved via Firestore transaction.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["INSTANT", "PRE_ORDER"]
+        },
+        "shift": {
+          "type": "integer"
+        },
+        "slotId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "items": {
+          "type": "array",
+          "description": "1 to 20 order item snapshots"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["HELD", "COMPLETED", "RELEASED", "EXPIRED"]
+        },
+        "orderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "holdExpiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "idempotencyKey",
+        "mode",
+        "shift",
+        "items",
+        "totalAmount",
+        "status",
+        "holdExpiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IdempotencyKey": {
+      "title": "IdempotencyKey",
+      "description": "Idempotency record preventing duplicate order submissions.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "holdId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "orderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "COMPLETED"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["key", "userId", "status", "createdAt", "updatedAt"]
+    },
+    "QueueState": {
+      "title": "QueueState",
+      "description": "Non-PII live kitchen queue counter used for Instant ETA calculation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "activeOrderCount": {
+          "type": "integer"
+        },
+        "totalPendingPrepMinutes": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "activeOrderCount", "totalPendingPrepMinutes", "updatedAt"]
     }
   },
   "firestore": {
@@ -1203,7 +1376,19 @@
     },
     "/canteen_settings/{settingId}": {
       "schema": { "$ref": "#/entities/CanteenSettings" },
-      "description": "Global canteen rules configuration"
+      "description": "Global canteen rules and configurable shift interval windows"
+    },
+    "/payment_holds/{holdId}": {
+      "schema": { "$ref": "#/entities/PaymentHold" },
+      "description": "15-minute checkout payment holds created atomically via Firestore transactions"
+    },
+    "/idempotency_keys/{keyId}": {
+      "schema": { "$ref": "#/entities/IdempotencyKey" },
+      "description": "Idempotency keys guaranteeing single-execution order placement"
+    },
+    "/queue_state/{docId}": {
+      "schema": { "$ref": "#/entities/QueueState" },
+      "description": "Non-PII live kitchen queue load counter for Instant ETA range calculation"
     }
   }
 }

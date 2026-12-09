@@ -3,7 +3,7 @@
 import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { LogOut, Shield, Utensils } from 'lucide-react';
+import { Clock, LogOut, Shield, Utensils } from 'lucide-react';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { AdminUsersPanel } from '@/components/admin/AdminUsersPanel';
@@ -57,6 +57,12 @@ export default function AdminPortalPage() {
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <Badge variant="success">{profile.status}</Badge>
+                <Button asChild variant="default">
+                  <Link href="/admin/slots">
+                    <Clock className="h-4 w-4" />
+                    <span>Slot Windows</span>
+                  </Link>
+                </Button>
                 <Button asChild variant="accent">
                   <Link href="/admin/menu">
                     <Utensils className="h-4 w-4" />

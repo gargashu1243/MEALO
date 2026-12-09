@@ -77,7 +77,13 @@ export default function StudentPortalPage() {
                   <Button asChild>
                     <Link href="/student/menu">
                       <Utensils className="h-4 w-4" />
-                      <span>Browse Canteen Menu</span>
+                      <span>Browse Menu</span>
+                    </Link>
+                  </Button>
+                  <Button asChild variant="accent">
+                    <Link href="/student/orders">
+                      <QrCode className="h-4 w-4" />
+                      <span>Track Orders</span>
                     </Link>
                   </Button>
                   <Button
@@ -132,9 +138,17 @@ export default function StudentPortalPage() {
                     </div>
                     <CardTitle className="text-lg">10-Minute Slots</CardTitle>
                   </CardHeader>
-                  <CardContent className="p-0 text-sm text-[var(--mealo-muted)]">
-                    Lock break-time pickup slots ahead of rush hours for Shift{' '}
-                    {studentDoc?.shift ?? profile.shift ?? 1}.
+                  <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
+                    <p>
+                      Lock break-time pickup slots ahead of rush hours for Shift{' '}
+                      {studentDoc?.shift ?? profile.shift ?? 1}.
+                    </p>
+                    <Link
+                      href="/student/cart"
+                      className="inline-flex text-sm font-semibold text-[#FF8A3D] hover:underline"
+                    >
+                      Open Cart &amp; Slots →
+                    </Link>
                   </CardContent>
                 </Card>
 
@@ -156,16 +170,21 @@ export default function StudentPortalPage() {
             )}
 
             <Card className="border-dashed p-6">
-              <div className="flex items-start gap-3">
-                <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
-                <div>
-                  <p className="font-heading text-base font-semibold">
-                    Canteen Menu & Cart Ready
-                  </p>
-                  <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                    Explore the full vegetarian menu and build your order cart. 10-minute slot checkout and QR pickup tokens unlock in the next phase.
-                  </p>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
+                  <div>
+                    <p className="font-heading text-base font-semibold">
+                      Instant ETA, 10-Min Slots &amp; Signed QR Tokens Active
+                    </p>
+                    <p className="mt-1 text-sm text-[var(--mealo-muted)]">
+                      Reserve a 15-minute checkout hold, choose Instant or Shift {studentDoc?.shift ?? profile.shift ?? 1} pre-order slots, and track live kitchen status.
+                    </p>
+                  </div>
                 </div>
+                <Button asChild variant="outline">
+                  <Link href="/student/orders">Open Order Tracker</Link>
+                </Button>
               </div>
             </Card>
           </div>

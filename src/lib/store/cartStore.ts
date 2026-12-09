@@ -14,13 +14,20 @@ export interface CartItem {
   imageUrl: string;
   prepType: PrepType;
   preBookingType: PreBookingType;
+  batchSize?: number;
+  batchTimeMinutes?: number;
+  bufferMinutes?: number;
   limitedQtyRemaining?: number;
 }
 
 interface CartStoreState {
   items: CartItem[];
   selectedSlotKey: string | null;
+  checkoutIdempotencyKey: string | null;
+  activeHoldId: string | null;
   setSelectedSlotKey: (slotKey: string | null) => void;
+  setCheckoutIdempotencyKey: (key: string | null) => void;
+  setActiveHoldId: (holdId: string | null) => void;
   addItem: (item: MenuItemDoc, slotKey?: string | null) => { ok: boolean; reason?: string };
   incrementItem: (itemId: string, maxQty?: number) => { ok: boolean; reason?: string };
   decrementItem: (itemId: string) => void;
@@ -52,7 +59,12 @@ export const useCartStore = create<CartStoreState>()(
     (set, get) => ({
       items: [],
       selectedSlotKey: null,
-      setSelectedSlotKey: (slotKey) => set({ selectedSlotKey: slotKey }),
+      checkoutIdempotencyKey: null,
+      activeHoldId: null,
+      setSelectedSlotKey: (slotKey) =>
+        set({ selectedSlotKey: slotKey, checkoutIdempotencyKey: null }),
+      setCheckoutIdempotencyKey: (key) => set({ checkoutIdempotencyKey: key }),
+      setActiveHoldId: (holdId) => set({ activeHoldId: holdId }),
 
       addItem: (item, slotKey) => {
         const effective = getEffectiveItemAvailability(
@@ -80,11 +92,15 @@ export const useCartStore = create<CartStoreState>()(
             };
           }
           set({
+            checkoutIdempotencyKey: null,
             items: get().items.map((c) =>
               c.itemId === item.id
                 ? {
                     ...c,
                     qty: c.qty + 1,
+                    batchSize: item.batchSize,
+                    batchTimeMinutes: item.batchTimeMinutes,
+                    bufferMinutes: item.bufferMinutes,
                     limitedQtyRemaining: maxQty,
                   }
                 : c
@@ -94,6 +110,7 @@ export const useCartStore = create<CartStoreState>()(
         }
 
         set({
+          checkoutIdempotencyKey: null,
           items: [
             ...get().items,
             {
@@ -105,6 +122,9 @@ export const useCartStore = create<CartStoreState>()(
               imageUrl: item.imageUrl,
               prepType: item.prepType,
               preBookingType: item.preBookingType,
+              batchSize: item.batchSize,
+              batchTimeMinutes: item.batchTimeMinutes,
+              bufferMinutes: item.bufferMinutes,
               limitedQtyRemaining: maxQty,
             },
           ],
@@ -120,6 +140,7 @@ export const useCartStore = create<CartStoreState>()(
           return { ok: false, reason: `Only ${cap} left for this dish.` };
         }
         set({
+          checkoutIdempotencyKey: null,
           items: get().items.map((c) =>
             c.itemId === itemId ? { ...c, qty: c.qty + 1 } : c
           ),
@@ -131,10 +152,14 @@ export const useCartStore = create<CartStoreState>()(
         const target = get().items.find((c) => c.itemId === itemId);
         if (!target) return;
         if (target.qty <= 1) {
-          set({ items: get().items.filter((c) => c.itemId !== itemId) });
+          set({
+            checkoutIdempotencyKey: null,
+            items: get().items.filter((c) => c.itemId !== itemId),
+          });
           return;
         }
         set({
+          checkoutIdempotencyKey: null,
           items: get().items.map((c) =>
             c.itemId === itemId ? { ...c, qty: c.qty - 1 } : c
           ),
@@ -142,12 +167,17 @@ export const useCartStore = create<CartStoreState>()(
       },
 
       removeItem: (itemId) =>
-        set({ items: get().items.filter((c) => c.itemId !== itemId) }),
+        set({
+          checkoutIdempotencyKey: null,
+          items: get().items.filter((c) => c.itemId !== itemId),
+        }),
 
-      clearCart: () => set({ items: [] }),
+      clearCart: () =>
+        set({ items: [], checkoutIdempotencyKey: null, activeHoldId: null }),
     }),
     {
       name: 'mealo-cart-v1',
     }
   )
 );
+

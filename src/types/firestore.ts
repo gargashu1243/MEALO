@@ -147,6 +147,9 @@ export interface TimeSlotDoc {
   date: string;
   startTime: string;
   endTime: string;
+  startTimestamp?: Timestamp;
+  endTimestamp?: Timestamp;
+  shift?: CampusShift;
   totalCapacity: number;
   walkInReserveCount: number;
   onlineCapacity: number;
@@ -154,4 +157,116 @@ export interface TimeSlotDoc {
   walkInCount: number;
   status: 'OPEN' | 'CLOSED';
   alertLevel: 'NORMAL' | 'WARNING_80' | 'FULL_100';
+  updatedAt?: Timestamp;
+  updatedBy?: string;
 }
+
+export interface SlotWindowConfig {
+  shift: CampusShift;
+  startTime: string;
+  endTime: string;
+  capacity: number;
+}
+
+export interface CanteenSettingsDoc {
+  id: string;
+  slotIntervalMinutes: number;
+  walkInReservePercent: number;
+  readyExpiryMinutes: number;
+  staffUndoSeconds: number;
+  alertThreshold80: number;
+  alertThreshold100: number;
+  defaultSlotCapacity?: number;
+  shift1Windows?: SlotWindowConfig[];
+  shift2Windows?: SlotWindowConfig[];
+  updatedBy: string;
+  updatedAt: Timestamp;
+}
+
+export type OrderMode = 'INSTANT' | 'PRE_ORDER';
+export type PaymentMethod = 'CAMPUS_WALLET' | 'UPI' | 'COUNTER_HOLD';
+export type PaymentStatus = 'PAID' | 'HOLD_CONFIRMED';
+
+export interface OrderItemSnapshot {
+  itemId: string;
+  name: string;
+  qty: number;
+  unitPrice: number;
+  prepType: PrepType;
+  batchSize: number;
+  batchTimeMinutes: number;
+  bufferMinutes: number;
+}
+
+export interface OrderDoc {
+  id: string;
+  userId: string;
+  studentName: string;
+  tokenNumber: string;
+  qrToken: string;
+  mode: OrderMode;
+  items: OrderItemSnapshot[];
+  totalAmount: number;
+  status: OrderStatus;
+  shift?: CampusShift;
+  idempotencyKey?: string;
+  paymentHoldId?: string;
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: PaymentStatus;
+  slotId?: string;
+  slotStartTime?: Timestamp;
+  slotEndTime?: Timestamp;
+  kitchenStartTime?: Timestamp;
+  etaMinMinutes?: number;
+  etaMaxMinutes?: number;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  acceptedAt?: Timestamp;
+  preparingAt?: Timestamp;
+  readyAt?: Timestamp;
+  pickedUpAt?: Timestamp;
+  expiresAt?: Timestamp;
+  cancelledAt?: Timestamp;
+  expiredAt?: Timestamp;
+  previousStatus?: 'PLACED' | 'ACCEPTED' | 'PREPARING' | 'READY';
+  undoDeadlineAt?: Timestamp;
+  lastStatusChangedBy?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+}
+
+export type PaymentHoldStatus = 'HELD' | 'COMPLETED' | 'RELEASED' | 'EXPIRED';
+
+export interface PaymentHoldDoc {
+  id: string;
+  userId: string;
+  idempotencyKey: string;
+  mode: OrderMode;
+  shift: CampusShift;
+  slotId?: string;
+  items: OrderItemSnapshot[];
+  totalAmount: number;
+  status: PaymentHoldStatus;
+  orderId?: string;
+  holdExpiresAt: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface IdempotencyKeyDoc {
+  key: string;
+  userId: string;
+  holdId?: string;
+  orderId?: string;
+  status: 'PENDING' | 'COMPLETED';
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface QueueStateDoc {
+  id: string;
+  activeOrderCount: number;
+  totalPendingPrepMinutes: number;
+  updatedAt: Timestamp;
+}
+

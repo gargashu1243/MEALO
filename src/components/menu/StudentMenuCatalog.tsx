@@ -1,12 +1,15 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
+  ArrowRight,
   Clock,
   Info,
   Leaf,
   Minus,
   Plus,
+  QrCode,
   Search,
   ShoppingBag,
   Trash2,
@@ -195,6 +198,17 @@ export function StudentMenuCatalog({
               ))}
             </select>
           </div>
+
+          <Button
+            asChild
+            variant="outline"
+            className="mt-auto"
+          >
+            <Link href="/student/orders">
+              <QrCode className="h-4 w-4 text-[#2F9E44]" />
+              <span>{locale === 'hi' ? 'मेरे ऑर्डर' : 'My Orders'}</span>
+            </Link>
+          </Button>
 
           <Button
             type="button"
@@ -643,10 +657,15 @@ export function StudentMenuCatalog({
                   onClick={clearCart}
                   className="sm:w-1/3"
                 >
-                  Clear Cart
+                  {locale === 'hi' ? 'कार्ट खाली करें' : 'Clear Cart'}
                 </Button>
-                <Button type="button" disabled className="sm:w-2/3">
-                  Slot Checkout Ready in Next Phase
+                <Button asChild variant="default" className="sm:w-2/3">
+                  <Link href="/student/cart" onClick={() => setCartOpen(false)}>
+                    <span>
+                      {locale === 'hi' ? 'चेकआउट पर जाएं' : 'Proceed to Checkout'}
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
                 </Button>
               </div>
             </div>
