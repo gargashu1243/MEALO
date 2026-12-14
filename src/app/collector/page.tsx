@@ -7,6 +7,7 @@ import { BarChart3, KeyRound, Loader2, LogOut, Recycle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
+import { AnnouncementBanner } from '@/components/common/AnnouncementBanner';
 import { CollectorWastePickupPanel } from '@/components/collector/CollectorWastePickupPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -77,7 +78,10 @@ export default function CollectorPortalPage() {
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8"
+      >
         {!authReady || !profile || profile.role !== 'collector' ? (
           <div className="space-y-6">
             <Skeleton className="h-28 w-full" />
@@ -85,6 +89,7 @@ export default function CollectorPortalPage() {
           </div>
         ) : (
           <div className="space-y-6">
+            <AnnouncementBanner role="collector" />
             <Card className="p-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>

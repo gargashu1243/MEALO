@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/sonner';
+import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { FirebaseProvider } from '@/components/providers/FirebaseProvider';
 import enMessages from '../../../messages/en.json';
 import hiMessages from '../../../messages/hi.json';
@@ -53,6 +54,26 @@ export function AppProviders({
       document.documentElement.classList.add('dark');
       setIsDark(true);
     }
+    if ('serviceWorker' in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      const onControllerChange = () => {
+        if (hadController && !window.sessionStorage.getItem('mealo_sw_reloaded_v2')) {
+          window.sessionStorage.setItem('mealo_sw_reloaded_v2', '1');
+          window.location.reload();
+        }
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => undefined))
+        .catch(() => undefined);
+      return () => {
+        navigator.serviceWorker.removeEventListener(
+          'controllerchange',
+          onControllerChange
+        );
+      };
+    }
   }, []);
 
   const setLocale = (next: Locale) => {
@@ -85,7 +106,7 @@ export function AppProviders({
       >
         <QueryClientProvider client={queryClient}>
           <FirebaseProvider>
-            {children}
+            <ErrorBoundary>{children}</ErrorBoundary>
             <Toaster position="bottom-right" richColors closeButton />
           </FirebaseProvider>
         </QueryClientProvider>

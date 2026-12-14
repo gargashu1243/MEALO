@@ -13,23 +13,36 @@ import {
   RotateCcw,
   Sparkles,
   Timer,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
   buildCombinedBatchTasks,
   formatClockShort,
   getOrderKitchenStartMs,
   getOrderReadyByMs,
-  sortOrdersEarliestFirst,
+  isOrderAwaitingAdvanceApproval,
+  sortOrdersFcfs,
   type CombinedBatchTask,
 } from '@/lib/domain/kitchen';
 import {
+  staffApproveAdvanceOrder,
   staffBatchAdvanceOrders,
   staffBatchUndoOrders,
   staffDelayOrder,
+  staffRejectAdvanceOrder,
   staffTransitionOrder,
   staffUndoOrderTransition,
   type StaffActor,
@@ -56,6 +69,8 @@ export function StaffKanbanBoard({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [busyBatchKey, setBusyBatchKey] = useState<string | null>(null);
+  const [rejectTargetOrder, setRejectTargetOrder] = useState<OrderDoc | null>(null);
+  const [rejectReason, setRejectReason] = useState('Kitchen capacity unavailable for requested time');
   const [recentBatchUndo, setRecentBatchUndo] = useState<{
     label: string;
     orderIds: string[];
@@ -99,20 +114,19 @@ export function StaffKanbanBoard({
 
   const newOrders = useMemo(
     () =>
-      sortOrdersEarliestFirst(
+      sortOrdersFcfs(
         orders.filter((o) => o.status === 'PLACED' || o.status === 'ACCEPTED')
       ),
     [orders]
   );
 
   const preparingOrders = useMemo(
-    () =>
-      sortOrdersEarliestFirst(orders.filter((o) => o.status === 'PREPARING')),
+    () => sortOrdersFcfs(orders.filter((o) => o.status === 'PREPARING')),
     [orders]
   );
 
   const readyOrders = useMemo(
-    () => sortOrdersEarliestFirst(orders.filter((o) => o.status === 'READY')),
+    () => sortOrdersFcfs(orders.filter((o) => o.status === 'READY')),
     [orders]
   );
 
@@ -235,6 +249,48 @@ export function StaffKanbanBoard({
     }
   };
 
+  const handleApproveAdvance = async (order: OrderDoc) => {
+    setBusyOrderId(order.id);
+    try {
+      await staffApproveAdvanceOrder({ orderId: order.id, actor });
+      toast.success(`Advance Order ${order.tokenNumber} Approved`, {
+        description: 'Added to active FCFS kitchen batch queue.',
+      });
+    } catch (err) {
+      toast.error('Approval failed', {
+        description: err instanceof Error ? err.message : 'Unable to approve advance order.',
+      });
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleRejectAdvanceConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectTargetOrder) return;
+    setBusyOrderId(rejectTargetOrder.id);
+    try {
+      const res = await staffRejectAdvanceOrder({
+        orderId: rejectTargetOrder.id,
+        reason: rejectReason,
+        actor,
+      });
+      toast.info(`Advance Order ${rejectTargetOrder.tokenNumber} Rejected`, {
+        description:
+          res.refundedAmount > 0
+            ? `₹${res.refundedAmount} refunded to student Campus Wallet.`
+            : 'Order cancelled and student notified.',
+      });
+      setRejectTargetOrder(null);
+    } catch (err) {
+      toast.error('Rejection failed', {
+        description: err instanceof Error ? err.message : 'Unable to reject advance order.',
+      });
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Recent Handed Over 30s Undo Banner */}
@@ -299,7 +355,7 @@ export function StaffKanbanBoard({
 
         {batchTasks.length === 0 ? (
           <p className="rounded-xl border border-dashed border-[var(--mealo-border)] p-4 text-sm text-[var(--mealo-muted)]">
-            No pending batch tasks right now. Incoming New &amp; Accepted dishes auto-group here by pickup window.
+            No pending batch tasks right now. Incoming New &amp; Accepted dishes auto-group here across the first-come-first-served queue.
           </p>
         ) : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -315,7 +371,13 @@ export function StaffKanbanBoard({
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <Badge variant={task.mode === 'PRE_ORDER' ? 'info' : 'warning'}>
+                      <Badge
+                        variant={
+                          task.mode === 'ADVANCE' || task.mode === 'PRE_ORDER'
+                            ? 'info'
+                            : 'warning'
+                        }
+                      >
                         {task.bucketLabel}
                       </Badge>
                       <span className="text-xs font-semibold text-[var(--mealo-muted)] tabular-nums">
@@ -393,7 +455,7 @@ export function StaffKanbanBoard({
             {
               key: 'NEW',
               title: 'New Orders',
-              subtitle: 'PLACED & ACCEPTED · Earliest ready-by first',
+              subtitle: 'PLACED & ACCEPTED · First-come-first-served',
               badgeVariant: 'warning' as const,
               list: newOrders,
             },
@@ -436,20 +498,31 @@ export function StaffKanbanBoard({
             ) : (
               <div className="space-y-3">
                 {col.list.map((order) => {
+                  const awaitingAdvance = isOrderAwaitingAdvanceApproval(order);
                   const readyByMs = getOrderReadyByMs(order);
                   const kitchenStartMs = getOrderKitchenStartMs(order);
                   const undoSec = getUndoRemainingSeconds(order, nowMs);
                   const isBusy = busyOrderId === order.id;
                   const isOverdue =
-                    order.status !== 'READY' && readyByMs < nowMs;
+                    !awaitingAdvance && order.status !== 'READY' && readyByMs < nowMs;
+                  const neededByFormatted = order.neededByTime?.toDate
+                    ? order.neededByTime.toDate().toLocaleString([], {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : null;
 
                   return (
                     <Card
                       key={order.id}
                       className={`p-4 space-y-3 border ${
-                        isOverdue
-                          ? 'border-[#EF4444]/60 bg-[#EF4444]/5'
-                          : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)]'
+                        awaitingAdvance
+                          ? 'border-[#F59E0B]/70 bg-[#F59E0B]/5'
+                          : isOverdue
+                            ? 'border-[#EF4444]/60 bg-[#EF4444]/5'
+                            : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)]'
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -463,11 +536,18 @@ export function StaffKanbanBoard({
                                 Walk-in · {order.paymentMethod ?? 'CASH'}
                               </Badge>
                             ) : (
-                              <Badge variant="neutral">
-                                {order.mode === 'PRE_ORDER'
-                                  ? 'Pre-Order'
-                                  : 'Instant'}
+                              <Badge
+                                variant={order.mode === 'ADVANCE' ? 'warning' : 'neutral'}
+                              >
+                                {order.mode === 'ADVANCE'
+                                  ? 'Advance Needed-by'
+                                  : order.mode === 'PRE_ORDER'
+                                    ? 'Pre-Order (Legacy)'
+                                    : 'Instant FCFS'}
                               </Badge>
+                            )}
+                            {awaitingAdvance && (
+                              <Badge variant="warning">Needs Approval</Badge>
                             )}
                             {(order.delayMinutes ?? 0) > 0 && (
                               <Badge variant="danger">
@@ -489,7 +569,11 @@ export function StaffKanbanBoard({
                             }`}
                           >
                             <Clock className="h-3.5 w-3.5 text-[#FF8A3D]" />
-                            <span>Ready {formatClockShort(readyByMs)}</span>
+                            <span>
+                              {order.mode === 'ADVANCE' && neededByFormatted
+                                ? `Need ${neededByFormatted}`
+                                : `Ready ${formatClockShort(readyByMs)}`}
+                            </span>
                           </span>
                           {order.status === 'READY' && (
                             <p className="text-[11px] font-semibold text-[#B45309] dark:text-[#FBBF24]">
@@ -529,21 +613,54 @@ export function StaffKanbanBoard({
 
                       {/* Big Tablet Tap Action Buttons */}
                       <div className="space-y-2">
-                        {order.status === 'PLACED' && (
-                          <Button
-                            type="button"
-                            size="staff"
-                            className="w-full"
-                            disabled={isBusy}
-                            onClick={() => handleTransition(order, 'ACCEPTED')}
-                          >
-                            {isBusy ? (
-                              <Loader2 className="h-5 w-5 animate-spin" />
-                            ) : (
-                              <CheckCircle2 className="h-5 w-5" />
-                            )}
-                            <span>Accept</span>
-                          </Button>
+                        {awaitingAdvance ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <Button
+                              type="button"
+                              size="staff"
+                              disabled={isBusy}
+                              onClick={() => handleApproveAdvance(order)}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-5 w-5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-5 w-5" />
+                              )}
+                              <span>Approve</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              size="staff"
+                              variant="destructive"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setRejectReason(
+                                  'Requested time cannot be accommodated right now'
+                                );
+                                setRejectTargetOrder(order);
+                              }}
+                            >
+                              <XCircle className="h-5 w-5" />
+                              <span>Reject</span>
+                            </Button>
+                          </div>
+                        ) : (
+                          order.status === 'PLACED' && (
+                            <Button
+                              type="button"
+                              size="staff"
+                              className="w-full"
+                              disabled={isBusy}
+                              onClick={() => handleTransition(order, 'ACCEPTED')}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-5 w-5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-5 w-5" />
+                              )}
+                              <span>Accept</span>
+                            </Button>
+                          )
                         )}
 
                         {order.status === 'ACCEPTED' && (
@@ -603,32 +720,33 @@ export function StaffKanbanBoard({
                         <div className="flex flex-wrap items-center gap-2">
                           {['PLACED', 'ACCEPTED', 'PREPARING'].includes(
                             order.status
-                          ) && (
-                            <>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="min-h-[44px] flex-1"
-                                disabled={isBusy}
-                                onClick={() => handleDelay(order, 5)}
-                              >
-                                <AlarmClockPlus className="h-4 w-4 text-[#FF8A3D]" />
-                                <span>+5 min</span>
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="min-h-[44px] flex-1"
-                                disabled={isBusy}
-                                onClick={() => handleDelay(order, 10)}
-                              >
-                                <AlarmClockPlus className="h-4 w-4 text-[#EF4444]" />
-                                <span>+10 min</span>
-                              </Button>
-                            </>
-                          )}
+                          ) &&
+                            !awaitingAdvance && (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="min-h-[44px] flex-1"
+                                  disabled={isBusy}
+                                  onClick={() => handleDelay(order, 5)}
+                                >
+                                  <AlarmClockPlus className="h-4 w-4 text-[#FF8A3D]" />
+                                  <span>+5 min</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="min-h-[44px] flex-1"
+                                  disabled={isBusy}
+                                  onClick={() => handleDelay(order, 10)}
+                                >
+                                  <AlarmClockPlus className="h-4 w-4 text-[#EF4444]" />
+                                  <span>+10 min</span>
+                                </Button>
+                              </>
+                            )}
 
                           {undoSec > 0 && (
                             <Button
@@ -653,6 +771,58 @@ export function StaffKanbanBoard({
           </div>
         ))}
       </div>
+
+      {/* Reject Advance Order Modal */}
+      <Dialog
+        open={Boolean(rejectTargetOrder)}
+        onOpenChange={(open) => {
+          if (!open && !busyOrderId) setRejectTargetOrder(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Reject Advance Order · {rejectTargetOrder?.tokenNumber}
+            </DialogTitle>
+            <DialogDescription>
+              Rejecting cancels this advance order and immediately refunds any paid amount to the student&apos;s Campus Wallet.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleRejectAdvanceConfirm} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="reject-advance-reason">Reason for Student</Label>
+              <Input
+                id="reject-advance-reason"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                minLength={3}
+                maxLength={240}
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={Boolean(busyOrderId)}
+                onClick={() => setRejectTargetOrder(null)}
+              >
+                Keep Pending
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={Boolean(busyOrderId) || rejectReason.trim().length < 3}
+              >
+                {busyOrderId === rejectTargetOrder?.id && (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                )}
+                <span>Reject &amp; Refund</span>
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

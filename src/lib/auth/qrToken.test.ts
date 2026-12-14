@@ -11,29 +11,41 @@ test('generateUniqueTokenNumber produces Mealo token format', () => {
   assert.match(token, /^ML-\d{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/);
 });
 
-test('signQrToken and verifyQrToken validate HMAC integrity and reject tampering', async () => {
+test('signQrToken and verifyQrToken validate HMAC integrity for INSTANT and ADVANCE orders and reject tampering', async () => {
   const secret = 'test-mealo-qr-hmac-secret-32-chars';
-  const signed = await signQrToken(
+  const signedAdvance = await signQrToken(
     {
       orderId: 'ord-1234567890abcdef',
       userId: 'stu-uid-001',
       tokenNumber: 'ML-1209-ABCDEF',
-      mode: 'PRE_ORDER',
-      slotId: '2026-12-09_1030',
+      mode: 'ADVANCE',
       iat: 1765274400,
     },
     secret
   );
 
-  assert.ok(signed.length <= 256);
+  assert.ok(signedAdvance.length <= 256);
 
-  const verified = await verifyQrToken(signed, secret);
-  assert.ok(verified);
-  assert.equal(verified.orderId, 'ord-1234567890abcdef');
-  assert.equal(verified.mode, 'PRE_ORDER');
-  assert.equal(verified.slotId, '2026-12-09_1030');
+  const verifiedAdvance = await verifyQrToken(signedAdvance, secret);
+  assert.ok(verifiedAdvance);
+  assert.equal(verifiedAdvance.orderId, 'ord-1234567890abcdef');
+  assert.equal(verifiedAdvance.mode, 'ADVANCE');
 
-  const tampered = `${signed.slice(0, -2)}zz`;
+  const signedInstant = await signQrToken(
+    {
+      orderId: 'ord-abcdef1234567890',
+      userId: 'stu-uid-002',
+      tokenNumber: 'ML-1209-XYZ234',
+      mode: 'INSTANT',
+      iat: 1765274410,
+    },
+    secret
+  );
+  const verifiedInstant = await verifyQrToken(signedInstant, secret);
+  assert.ok(verifiedInstant);
+  assert.equal(verifiedInstant.mode, 'INSTANT');
+
+  const tampered = `${signedAdvance.slice(0, -2)}zz`;
   assert.equal(await verifyQrToken(tampered, secret), null);
-  assert.equal(await verifyQrToken(signed, 'wrong-secret-value'), null);
+  assert.equal(await verifyQrToken(signedAdvance, 'wrong-secret-value'), null);
 });

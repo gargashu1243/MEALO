@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Navbar } from '@/components/common/Navbar';
+import { AnnouncementBanner } from '@/components/common/AnnouncementBanner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { StaffDashboard } from '@/components/staff/StaffDashboard';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -34,7 +35,10 @@ export default function StaffPortalPage() {
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8"
+      >
         {!authReady || !user || !profile || profile.role !== 'staff' ? (
           <div className="space-y-6">
             <Skeleton className="h-36 w-full" />
@@ -42,7 +46,9 @@ export default function StaffPortalPage() {
             <Skeleton className="h-72 w-full" />
           </div>
         ) : (
-          <StaffDashboard
+          <div className="space-y-4">
+            <AnnouncementBanner role="staff" />
+            <StaffDashboard
             firebaseUser={user}
             profile={profile}
             staffDoc={staffDoc}
@@ -57,6 +63,7 @@ export default function StaffPortalPage() {
               )
             }
           />
+          </div>
         )}
       </main>
     </div>

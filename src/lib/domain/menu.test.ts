@@ -73,14 +73,11 @@ describe('Menu Seed Data Integrity', () => {
   });
 });
 
-describe('Menu Filtering & Per-Slot Availability', () => {
+describe('Menu Filtering & Availability', () => {
   const sampleDocs: MenuItemDoc[] = MENU_SEED_ITEMS.map((item) => {
     if (item.id === 'item-samosa') {
       return toMenuDoc(item, {
         availabilityStatus: 'UNAVAILABLE',
-        slotAvailability: {
-          '10:30-10:40': { status: 'LIMITED', limitedQtyRemaining: 6 },
-        },
       });
     }
     if (item.id === 'item-masala-dosa') {
@@ -112,19 +109,14 @@ describe('Menu Filtering & Per-Slot Availability', () => {
     assert.ok(!availableOnly.some((i) => i.id === 'item-samosa'));
   });
 
-  it('resolves slot-specific availability overrides cleanly', () => {
+  it('resolves global availability cleanly', () => {
     const samosa = sampleDocs.find((i) => i.id === 'item-samosa')!;
     const globalAvail = getEffectiveItemAvailability(samosa, null);
     assert.equal(globalAvail.status, 'UNAVAILABLE');
     assert.equal(globalAvail.isSlotOverride, false);
-
-    const slotAvail = getEffectiveItemAvailability(samosa, '10:30-10:40');
-    assert.equal(slotAvail.status, 'LIMITED');
-    assert.equal(slotAvail.limitedQtyRemaining, 6);
-    assert.equal(slotAvail.isSlotOverride, true);
   });
 
-  it('filters by category, search query (EN/HI), and pre-book recommended', () => {
+  it('filters by category, search query (EN/HI), and advance/popular filter', () => {
     const mealsRecommended = filterMenuItems(sampleDocs, {
       category: 'Meals',
       searchQuery: '',
@@ -151,10 +143,10 @@ describe('Menu Filtering & Per-Slot Availability', () => {
     assert.equal(getPrepTypeBadgeLabel('C'), 'Batch');
     assert.equal(getPrepTypeBadgeLabel('D'), 'Advance');
 
-    assert.equal(getPreBookingLabel('no'), 'No pre-booking needed');
-    assert.equal(getPreBookingLabel('optional'), 'Pre-book optional');
-    assert.equal(getPreBookingLabel('recommended'), 'Pre-book recommended');
-    assert.equal(getPreBookingLabel('required'), 'Pre-book required');
+    assert.equal(getPreBookingLabel('no'), 'Instant order');
+    assert.equal(getPreBookingLabel('optional'), 'Instant / batch');
+    assert.equal(getPreBookingLabel('recommended'), 'Popular batch dish');
+    assert.equal(getPreBookingLabel('required'), 'Advance "Needed by" required');
 
     assert.equal(
       slugifyMenuItemId('Biscuits / Packaged Snacks'),

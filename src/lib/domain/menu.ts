@@ -57,6 +57,7 @@ export interface MenuItemFormInput {
   availabilityStatus: AvailabilityStatus;
   limitedQtyRemaining?: number;
   isVeg: boolean;
+  featured?: boolean;
   imageKeyword: string;
   imageUrl: string;
   calories?: number;
@@ -120,24 +121,24 @@ export function getPreBookingLabel(
   if (lang === 'hi') {
     switch (preBookingType) {
       case 'no':
-        return 'प्री-बुकिंग आवश्यक नहीं';
+        return 'तुरंत ऑर्डर';
       case 'optional':
-        return 'प्री-बुक वैकल्पिक';
+        return 'तुरंत / बैच';
       case 'recommended':
-        return 'प्री-बुक अनुशंसित';
+        return 'लोकप्रिय बैच व्यंजन';
       case 'required':
-        return 'प्री-बुक अनिवार्य';
+        return 'अग्रिम "समय चाहिए" आवश्यक';
     }
   }
   switch (preBookingType) {
     case 'no':
-      return 'No pre-booking needed';
+      return 'Instant order';
     case 'optional':
-      return 'Pre-book optional';
+      return 'Instant / batch';
     case 'recommended':
-      return 'Pre-book recommended';
+      return 'Popular batch dish';
     case 'required':
-      return 'Pre-book required';
+      return 'Advance "Needed by" required';
   }
 }
 
@@ -245,13 +246,13 @@ export function sortMenuItems(items: MenuItemDoc[]): MenuItemDoc[] {
 }
 
 export function formatCapacityDisplay(
-  item: Pick<MenuItemDoc, 'capacityMode' | 'slotCapacity' | 'dailyLimit'>
+  item: Pick<MenuItemDoc, 'capacityMode' | 'slotCapacity' | 'dailyLimit' | 'batchSize'>
 ): string {
-  if (item.capacityMode === 'stock') return 'Stock';
+  if (item.capacityMode === 'stock') return 'Stock tracked';
   if (item.capacityMode === 'dailyLimit') {
     return `Daily limit ${item.dailyLimit ?? item.slotCapacity}`;
   }
-  return `${item.slotCapacity} / 10m slot`;
+  return `Batch of ${item.batchSize ?? item.slotCapacity}`;
 }
 
 export function formatCutoffDisplay(

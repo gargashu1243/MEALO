@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: 'Mealo - Smart & Sustainable College Canteen',
     short_name: 'Mealo',
     description:
-      'Smart campus canteen ordering with live queue ETAs, 10-minute pre-order slots, and sustainable waste tracking.',
+      'Smart campus canteen ordering with live FCFS queue ETAs, Advance Needed-by approvals, and sustainable waste tracking.',
     start_url: '/',
     scope: '/',
     display: 'standalone',

@@ -89,7 +89,7 @@ export function StudentGreenImpactCard({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--mealo-muted)]">
             <span>
-              Earn <strong>+10 pts</strong> per pre-order pickup ·{' '}
+              Earn <strong>+10 pts</strong> per advance order pickup ·{' '}
               <strong>+5 pts</strong> per instant pickup
             </span>
             <span className="font-semibold tabular-nums">
@@ -111,7 +111,7 @@ export function StudentGreenImpactCard({
           <div className="rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mealo-muted)]">
               <Award className="h-3.5 w-3.5 text-[#2F9E44]" />
-              <span>Pre-Orders Served</span>
+              <span>Advance Orders Served</span>
             </div>
             <p className="mt-1 font-heading text-xl font-bold tabular-nums">
               {metrics.preOrdersCompleted}

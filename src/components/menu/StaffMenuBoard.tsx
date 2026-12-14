@@ -3,10 +3,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  Clock,
   Info,
   Loader2,
-  RotateCcw,
   Search,
   Slash,
   AlertTriangle,
@@ -19,7 +17,6 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  CAMPUS_INTERVAL_SLOTS,
   filterMenuItems,
   getEffectiveItemAvailability,
   getPrepTypeBadgeLabel,
@@ -39,7 +36,6 @@ import {
 export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
   const [items, setItems] = useState<MenuItemDoc[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedSlotKey, setSelectedSlotKey] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<'All' | MenuCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -67,14 +63,13 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
         vegOnly: false,
         availableNowOnly: false,
         preBookRecommendedOnly: false,
-        slotKey: selectedSlotKey,
       }),
-    [items, selectedCategory, searchQuery, selectedSlotKey]
+    [items, selectedCategory, searchQuery]
   );
 
   const handleStatusChange = async (
     item: MenuItemDoc,
-    nextStatus: AvailabilityStatus | 'RESET_SLOT',
+    nextStatus: AvailabilityStatus,
     explicitQty?: number
   ) => {
     setSavingId(item.id);
@@ -84,13 +79,8 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
         actor,
         status: nextStatus,
         limitedQtyRemaining: explicitQty,
-        slotKey: selectedSlotKey,
       });
-      toast.success(
-        nextStatus === 'RESET_SLOT'
-          ? `${item.name} reset to default for ${selectedSlotKey}`
-          : `${item.name} marked ${nextStatus}${selectedSlotKey ? ` (${selectedSlotKey})` : ''}`
-      );
+      toast.success(`${item.name} marked ${nextStatus}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to update item status.';
       toast.error('Availability update failed', { description: msg });
@@ -100,7 +90,7 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
   };
 
   const handleLimitedSave = async (item: MenuItemDoc) => {
-    const effective = getEffectiveItemAvailability(item, selectedSlotKey);
+    const effective = getEffectiveItemAvailability(item, null);
     const raw =
       limitedDrafts[item.id] ??
       String(effective.limitedQtyRemaining ?? 10);
@@ -117,13 +107,13 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
     let limited = 0;
     let unavailable = 0;
     for (const item of items) {
-      const eff = getEffectiveItemAvailability(item, selectedSlotKey);
+      const eff = getEffectiveItemAvailability(item, null);
       if (eff.status === 'AVAILABLE') available += 1;
       else if (eff.status === 'LIMITED') limited += 1;
       else unavailable += 1;
     }
     return { available, limited, unavailable };
-  }, [items, selectedSlotKey]);
+  }, [items]);
 
   return (
     <div className="space-y-6">
@@ -135,7 +125,7 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
               Kitchen Availability Controls
             </h1>
             <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-              Toggle item availability globally or per 10-minute interval slot. Every change is logged.
+              Toggle item availability (Available, Limited qty, or Unavailable). Every change is logged.
             </p>
           </div>
 
@@ -163,41 +153,8 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
         </div>
       </div>
 
-      {/* Slot Selector + Search + Category Filters */}
+      {/* Search & Category Filters */}
       <div className="space-y-4 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-4 mealo-card-shadow">
-        <div className="space-y-2">
-          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
-            <Clock className="h-3.5 w-3.5 text-[#FF8A3D]" />
-            <span>Target Window (Overall or 10-Min Slot)</span>
-          </p>
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() => setSelectedSlotKey(null)}
-              className={`min-h-[44px] whitespace-nowrap rounded-xl border px-4 py-2 text-xs font-semibold transition-colors shrink-0 ${
-                selectedSlotKey === null
-                  ? 'border-[#2F9E44] bg-[#2F9E44] text-white'
-                  : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]'
-              }`}
-            >
-              Overall / Default
-            </button>
-            {CAMPUS_INTERVAL_SLOTS.map((slot) => (
-              <button
-                key={slot}
-                type="button"
-                onClick={() => setSelectedSlotKey(slot)}
-                className={`min-h-[44px] whitespace-nowrap rounded-xl border px-4 py-2 text-xs font-semibold transition-colors shrink-0 ${
-                  selectedSlotKey === slot
-                    ? 'border-[#FF8A3D] bg-[#FF8A3D] text-[#1F2937]'
-                    : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]'
-                }`}
-              >
-                {slot}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           <div className="relative flex-1">
@@ -238,15 +195,22 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
         </div>
       ) : items.length === 0 ? (
         <Card className="p-8 text-center">
-          <p className="font-heading text-lg font-semibold">No menu items seeded yet</p>
+          <p className="font-heading text-lg font-semibold">No menu items yet</p>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-            Ask an Administrator to initialize the 28-item canteen catalog from Admin Menu Management.
+            Ask an Administrator to add dishes from Admin Menu Management.
+          </p>
+        </Card>
+      ) : filteredItems.length === 0 ? (
+        <Card className="p-8 text-center">
+          <p className="font-heading text-lg font-semibold">No matching dishes</p>
+          <p className="mt-1 text-sm text-[var(--mealo-muted)]">
+            Clear your search or switch category tabs to view all items.
           </p>
         </Card>
       ) : (
         <div className="space-y-3">
           {filteredItems.map((item) => {
-            const effective = getEffectiveItemAvailability(item, selectedSlotKey);
+            const effective = getEffectiveItemAvailability(item, null);
             const busy = savingId === item.id;
             const draftQty =
               limitedDrafts[item.id] ??
@@ -285,9 +249,6 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
                           ? `LIMITED (${effective.limitedQtyRemaining})`
                           : effective.status}
                       </Badge>
-                      {effective.isSlotOverride && selectedSlotKey && (
-                        <Badge variant="info">Slot Override</Badge>
-                      )}
                     </div>
                     <p className="text-xs text-[var(--mealo-muted)]">
                       {item.category} · {getPrepTypeBadgeLabel(item.prepType)} ·{' '}
@@ -355,19 +316,6 @@ export function StaffMenuBoard({ actor }: { actor: MenuActor }) {
                       <span>Limited</span>
                     </Button>
                   </div>
-
-                  {selectedSlotKey && effective.isSlotOverride && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => handleStatusChange(item, 'RESET_SLOT')}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>Reset Slot</span>
-                    </Button>
-                  )}
                 </div>
               </Card>
             );

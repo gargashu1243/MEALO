@@ -80,9 +80,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (body.mode !== 'INSTANT' && body.mode !== 'PRE_ORDER') {
+    if (
+      body.mode !== 'INSTANT' &&
+      body.mode !== 'ADVANCE' &&
+      body.mode !== 'PRE_ORDER'
+    ) {
       return NextResponse.json(
-        { error: 'Order mode must be INSTANT or PRE_ORDER.' },
+        { error: 'Order mode must be INSTANT or ADVANCE.' },
         { status: 400 }
       );
     }
@@ -92,13 +96,6 @@ export async function POST(req: NextRequest) {
       typeof body.slotId === 'string' && VALID_ID_RE.test(body.slotId)
         ? body.slotId
         : undefined;
-
-    if (mode === 'PRE_ORDER' && !slotId) {
-      return NextResponse.json(
-        { error: 'slotId is required for PRE_ORDER mode.' },
-        { status: 400 }
-      );
-    }
 
     const cacheKey = `${claims.uid}:${body.idempotencyKey}`;
     const cache = getSignedOrderCache();

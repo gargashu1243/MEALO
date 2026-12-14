@@ -29,13 +29,13 @@ export interface CartItem {
 
 interface CartStoreState {
   items: CartItem[];
-  selectedSlotKey: string | null;
+  neededByIso: string | null;
   checkoutIdempotencyKey: string | null;
   activeHoldId: string | null;
-  setSelectedSlotKey: (slotKey: string | null) => void;
+  setNeededByIso: (iso: string | null) => void;
   setCheckoutIdempotencyKey: (key: string | null) => void;
   setActiveHoldId: (holdId: string | null) => void;
-  addItem: (item: MenuItemDoc, slotKey?: string | null) => { ok: boolean; reason?: string };
+  addItem: (item: MenuItemDoc) => { ok: boolean; reason?: string };
   incrementItem: (itemId: string, maxQty?: number) => { ok: boolean; reason?: string };
   decrementItem: (itemId: string) => void;
   removeItem: (itemId: string) => void;
@@ -45,19 +45,31 @@ interface CartStoreState {
 export function computeCartTotals(items: CartItem[]): {
   totalQty: number;
   subtotal: number;
+  requiresAdvanceApproval: boolean;
   requiresPreBook: boolean;
 } {
   return items.reduce<{
     totalQty: number;
     subtotal: number;
+    requiresAdvanceApproval: boolean;
     requiresPreBook: boolean;
   }>(
-    (acc, item) => ({
-      totalQty: acc.totalQty + item.qty,
-      subtotal: acc.subtotal + item.price * item.qty,
-      requiresPreBook: acc.requiresPreBook || item.preBookingType === 'required',
-    }),
-    { totalQty: 0, subtotal: 0, requiresPreBook: false }
+    (acc, item) => {
+      const isAdvance =
+        item.preBookingType === 'required' || item.prepType === 'D';
+      return {
+        totalQty: acc.totalQty + item.qty,
+        subtotal: acc.subtotal + item.price * item.qty,
+        requiresAdvanceApproval: acc.requiresAdvanceApproval || isAdvance,
+        requiresPreBook: acc.requiresPreBook || isAdvance,
+      };
+    },
+    {
+      totalQty: 0,
+      subtotal: 0,
+      requiresAdvanceApproval: false,
+      requiresPreBook: false,
+    }
   );
 }
 
@@ -65,19 +77,16 @@ export const useCartStore = create<CartStoreState>()(
   persist(
     (set, get) => ({
       items: [],
-      selectedSlotKey: null,
+      neededByIso: null,
       checkoutIdempotencyKey: null,
       activeHoldId: null,
-      setSelectedSlotKey: (slotKey) =>
-        set({ selectedSlotKey: slotKey, checkoutIdempotencyKey: null }),
+      setNeededByIso: (iso) =>
+        set({ neededByIso: iso, checkoutIdempotencyKey: null }),
       setCheckoutIdempotencyKey: (key) => set({ checkoutIdempotencyKey: key }),
       setActiveHoldId: (holdId) => set({ activeHoldId: holdId }),
 
-      addItem: (item, slotKey) => {
-        const effective = getEffectiveItemAvailability(
-          item,
-          slotKey ?? get().selectedSlotKey
-        );
+      addItem: (item) => {
+        const effective = getEffectiveItemAvailability(item, null);
         if (effective.status === 'UNAVAILABLE') {
           return { ok: false, reason: 'This item is currently unavailable.' };
         }
@@ -184,11 +193,15 @@ export const useCartStore = create<CartStoreState>()(
         }),
 
       clearCart: () =>
-        set({ items: [], checkoutIdempotencyKey: null, activeHoldId: null }),
+        set({
+          items: [],
+          neededByIso: null,
+          checkoutIdempotencyKey: null,
+          activeHoldId: null,
+        }),
     }),
     {
       name: 'mealo-cart-v1',
     }
   )
 );
-

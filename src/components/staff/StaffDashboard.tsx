@@ -4,8 +4,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
+  AlertTriangle,
   BarChart3,
-  Clock,
   KeyRound,
   LayoutGrid,
   Loader2,
@@ -14,13 +14,14 @@ import {
   PackageCheck,
   QrCode,
   Recycle,
+  Sliders,
   Utensils,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { StaffMenuBoard } from '@/components/menu/StaffMenuBoard';
-import { StaffSlotControls } from '@/components/slots/StaffSlotControls';
 import { StaffKanbanBoard } from '@/components/staff/StaffKanbanBoard';
 import { StaffQrAndWalkInPanel } from '@/components/staff/StaffQrAndWalkInPanel';
+import { StaffQueueControls } from '@/components/staff/StaffQueueControls';
 import { StaffWastePanel } from '@/components/staff/StaffWastePanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -35,14 +36,22 @@ import {
   type StaffActor,
 } from '@/lib/firebase/kitchenService';
 import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import { subscribeQueueState } from '@/lib/firebase/orderService';
+import {
+  DEFAULT_MANUAL_ACTIVE_LIMIT,
+  resolveEffectiveQueueState,
+} from '@/lib/firebase/queueHelpers';
+import { subscribeCanteenSettings } from '@/lib/firebase/slotService';
 import type {
+  CanteenSettingsDoc,
   MenuItemDoc,
   OrderDoc,
+  QueueStateDoc,
   StaffDoc,
   UserDoc,
 } from '@/types/firestore';
 
-type StaffTab = 'kanban' | 'qr_walkin' | 'slots' | 'menu' | 'waste';
+type StaffTab = 'kanban' | 'qr_walkin' | 'queue' | 'menu' | 'waste';
 
 export function StaffDashboard({
   firebaseUser,
@@ -63,6 +72,8 @@ export function StaffDashboard({
   const [orders, setOrders] = useState<OrderDoc[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [menuItems, setMenuItems] = useState<MenuItemDoc[]>([]);
+  const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
+  const [settings, setSettings] = useState<CanteenSettingsDoc | null>(null);
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -100,9 +111,14 @@ export function StaffDashboard({
       });
     });
 
+    const unsubQueue = subscribeQueueState(setQueueState, () => {});
+    const unsubSettings = subscribeCanteenSettings(setSettings, () => {});
+
     return () => {
       unsubOrders();
       unsubMenu();
+      unsubQueue();
+      unsubSettings();
     };
   }, []);
 
@@ -136,6 +152,18 @@ export function StaffDashboard({
       activeTotal: newCount + preparingCount + readyCount,
     };
   }, [orders]);
+
+  const resolvedQueue = useMemo(
+    () =>
+      resolveEffectiveQueueState(
+        queueState,
+        settings?.manualActiveLimit ?? DEFAULT_MANUAL_ACTIVE_LIMIT
+      ),
+    [queueState, settings?.manualActiveLimit]
+  );
+
+  const isQueueBusy = resolvedQueue.queueStatus === 'BUSY';
+  const isOverActiveLimit = counters.activeTotal >= resolvedQueue.manualActiveLimit;
 
   const handlePasswordUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -305,6 +333,37 @@ export function StaffDashboard({
         </Card>
       )}
 
+      {/* Queue Busy / Active-Limit Visual Warning Banner */}
+      {(isQueueBusy || isOverActiveLimit) && (
+        <div
+          role="alert"
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
+            isQueueBusy
+              ? 'border-[#EF4444]/45 bg-[#EF4444]/10 text-[#991B1B] dark:text-[#FCA5A5]'
+              : 'border-[#F59E0B]/50 bg-[#F59E0B]/10 text-[#B45309] dark:text-[#FBBF24]'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {isQueueBusy
+                ? `Queue is manually marked BUSY — new online checkouts are paused.${
+                    resolvedQueue.busyReason ? ` (${resolvedQueue.busyReason})` : ''
+                  }`
+                : `Active queue (${counters.activeTotal}) reached manual limit (${resolvedQueue.manualActiveLimit}). Nothing auto-closes—switch to Busy manually if needed.`}
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setActiveTab('queue')}
+          >
+            Manage Queue Toggle
+          </Button>
+        </div>
+      )}
+
       {/* Big Tablet-First Navigation Tabs */}
       <div className="flex flex-wrap gap-2.5 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-3 mealo-card-shadow">
         <Button
@@ -345,12 +404,18 @@ export function StaffDashboard({
         <Button
           type="button"
           size="staff"
-          variant={activeTab === 'slots' ? 'default' : 'outline'}
-          onClick={() => setActiveTab('slots')}
-          className="flex-1 min-w-[160px]"
+          variant={activeTab === 'queue' ? 'default' : 'outline'}
+          onClick={() => setActiveTab('queue')}
+          className="flex-1 min-w-[175px]"
         >
-          <Clock className="h-5 w-5" />
-          <span>Slots (80%/100%)</span>
+          <Sliders className="h-5 w-5" />
+          <span>Queue Controls</span>
+          <Badge
+            variant={isQueueBusy ? 'danger' : isOverActiveLimit ? 'warning' : 'success'}
+            className="ml-1 tabular-nums"
+          >
+            {isQueueBusy ? 'BUSY' : `${counters.activeTotal}/${resolvedQueue.manualActiveLimit}`}
+          </Badge>
         </Button>
 
         <Button
@@ -398,7 +463,9 @@ export function StaffDashboard({
         />
       )}
 
-      {activeTab === 'slots' && <StaffSlotControls actor={actor} />}
+      {activeTab === 'queue' && (
+        <StaffQueueControls actor={actor} activeOrdersCount={counters.activeTotal} />
+      )}
 
       {activeTab === 'menu' && <StaffMenuBoard actor={actor} />}
 

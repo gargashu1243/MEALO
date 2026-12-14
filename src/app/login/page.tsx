@@ -37,7 +37,7 @@ const ROLES: {
   {
     id: 'student',
     label: 'Student',
-    desc: 'Order instantly with live ETAs or pre-book 10-minute break slots.',
+    desc: 'Order instantly with live queue ETAs or schedule advance Needed-by meals.',
     route: '/student',
     identifierLabel: 'College Email',
     identifierPlaceholder: 'aarav@college.edu',

@@ -77,10 +77,10 @@ test('calculates student Green Impact metrics and Eco Tier progression', () => {
   const metrics = calculateStudentGreenMetrics({
     storedEcoPoints: 25,
     orders: [
-      { status: 'PICKED_UP', mode: 'PRE_ORDER', items: [{ qty: 2 }] },
+      { status: 'PICKED_UP', mode: 'ADVANCE', items: [{ qty: 2 }] },
       { status: 'PICKED_UP', mode: 'PRE_ORDER', items: [{ qty: 1 }] },
       { status: 'PICKED_UP', mode: 'INSTANT', items: [{ qty: 1 }] },
-      { status: 'CANCELLED', mode: 'PRE_ORDER', items: [{ qty: 3 }] },
+      { status: 'CANCELLED', mode: 'ADVANCE', items: [{ qty: 3 }] },
     ],
   });
 

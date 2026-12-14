@@ -55,11 +55,13 @@ export async function signQrToken(
   payload: QrTokenPayload,
   secret: string
 ): Promise<string> {
+  const modeCode =
+    payload.mode === 'ADVANCE' ? 'A' : payload.mode === 'PRE_ORDER' ? 'P' : 'I';
   const compact = {
     o: payload.orderId,
     u: payload.userId,
     t: payload.tokenNumber,
-    m: payload.mode === 'PRE_ORDER' ? 'P' : 'I',
+    m: modeCode,
     ...(payload.slotId ? { s: payload.slotId } : {}),
     i: payload.iat,
   };
@@ -110,17 +112,24 @@ export async function verifyQrToken(
       typeof parsed.o !== 'string' ||
       typeof parsed.u !== 'string' ||
       typeof parsed.t !== 'string' ||
-      (parsed.m !== 'P' && parsed.m !== 'I') ||
+      (parsed.m !== 'P' && parsed.m !== 'I' && parsed.m !== 'A') ||
       typeof parsed.i !== 'number'
     ) {
       return null;
     }
 
+    const mode: OrderMode =
+      parsed.m === 'A'
+        ? 'ADVANCE'
+        : parsed.m === 'P'
+          ? 'PRE_ORDER'
+          : 'INSTANT';
+
     return {
       orderId: parsed.o,
       userId: parsed.u,
       tokenNumber: parsed.t,
-      mode: parsed.m === 'P' ? 'PRE_ORDER' : 'INSTANT',
+      mode,
       ...(typeof parsed.s === 'string' ? { slotId: parsed.s } : {}),
       iat: parsed.i,
     };

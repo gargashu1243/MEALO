@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
-import Image, { type StaticImageData } from 'next/image';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
@@ -14,133 +13,34 @@ import {
   QrCode,
   Recycle,
   ShieldCheck,
+  Sparkles,
   UtensilsCrossed,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import heroBowlImg from '@/assets/images/hero_canteen_bowl_1796816230697.jpg';
-import masalaDosaImg from '@/assets/images/dish_masala_dosa_1796816231992.jpg';
-import paneerBowlImg from '@/assets/images/dish_paneer_bowl_1796816230338.jpg';
-import vegBiryaniImg from '@/assets/images/dish_veg_biryani_1796816230279.jpg';
-import coffeeSamosaImg from '@/assets/images/dish_coffee_samosa_1796816233556.jpg';
-
 import { Navbar } from '@/components/common/Navbar';
 import { OfflineIndicator } from '@/components/common/OfflineIndicator';
 import { useAppPreferences } from '@/components/providers/AppProviders';
 import { AnimatedCounter } from '@/components/landing/AnimatedCounter';
+import { MenuItemImage } from '@/components/menu/MenuItemImage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { calculateInstantEtaRange } from '@/lib/domain/scheduling';
-import {
-  calculateSlotAllocation,
-  getCapacityAlertLevel,
-} from '@/lib/domain/slots';
+import { calculateItemPreviewEta } from '@/lib/domain/scheduling';
+import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import { subscribeQueueState } from '@/lib/firebase/orderService';
+import { subscribePublicMetrics } from '@/lib/firebase/publicMetricsService';
+import { resolveEffectiveQueueState } from '@/lib/firebase/queueHelpers';
+import { subscribeDailyEcoSummaries } from '@/lib/firebase/wasteService';
 import { formatINR } from '@/lib/utils';
-
-interface FeaturedDish {
-  id: string;
-  nameEn: string;
-  nameHi: string;
-  price: number;
-  prepTypeKey: 'typeA' | 'typeB' | 'typeC';
-  etaLabelEn: string;
-  etaLabelHi: string;
-  calories: number;
-  image: StaticImageData;
-}
-
-const FEATURED_DISHES: FeaturedDish[] = [
-  {
-    id: 'masala-dosa',
-    nameEn: 'Crispy Masala Dosa',
-    nameHi: 'क्रिस्पी मसाला डोसा',
-    price: 75,
-    prepTypeKey: 'typeB',
-    etaLabelEn: '8–12 min',
-    etaLabelHi: '8–12 मिनट',
-    calories: 420,
-    image: masalaDosaImg,
-  },
-  {
-    id: 'paneer-bowl',
-    nameEn: 'Charred Paneer Makhani Bowl',
-    nameHi: 'पनीर मखनी राइस बाउल',
-    price: 120,
-    prepTypeKey: 'typeC',
-    etaLabelEn: '10–14 min',
-    etaLabelHi: '10–14 मिनट',
-    calories: 560,
-    image: paneerBowlImg,
-  },
-  {
-    id: 'veg-biryani',
-    nameEn: 'Claypot Veg Dum Biryani',
-    nameHi: 'हांडी वेज दम बिरयानी',
-    price: 110,
-    prepTypeKey: 'typeC',
-    etaLabelEn: '6–10 min',
-    etaLabelHi: '6–10 मिनट',
-    calories: 510,
-    image: vegBiryaniImg,
-  },
-  {
-    id: 'coffee-samosa',
-    nameEn: 'Filter Coffee & Samosa Pair',
-    nameHi: 'फिल्टर कॉफी और समोसा',
-    price: 50,
-    prepTypeKey: 'typeA',
-    etaLabelEn: '3–5 min',
-    etaLabelHi: '3–5 मिनट',
-    calories: 310,
-    image: coffeeSamosaImg,
-  },
-];
-
-interface IntervalSlotPreview {
-  id: string;
-  windowLabel: string;
-  kitchenStartLabel: string;
-  totalCapacity: number;
-  bookedCount: number;
-  manualStatus: 'OPEN' | 'CLOSED';
-}
-
-const INTERVAL_SLOTS: IntervalSlotPreview[] = [
-  {
-    id: 'slot-1030',
-    windowLabel: '10:30–10:40',
-    kitchenStartLabel: '10:15 AM',
-    totalCapacity: 50,
-    bookedCount: 24,
-    manualStatus: 'OPEN',
-  },
-  {
-    id: 'slot-1040',
-    windowLabel: '10:40–10:50',
-    kitchenStartLabel: '10:25 AM',
-    totalCapacity: 50,
-    bookedCount: 33,
-    manualStatus: 'OPEN',
-  },
-  {
-    id: 'slot-1050',
-    windowLabel: '10:50–11:00',
-    kitchenStartLabel: '10:35 AM',
-    totalCapacity: 50,
-    bookedCount: 40,
-    manualStatus: 'OPEN',
-  },
-  {
-    id: 'slot-1100',
-    windowLabel: '11:00–11:10',
-    kitchenStartLabel: '10:45 AM',
-    totalCapacity: 50,
-    bookedCount: 40,
-    manualStatus: 'CLOSED',
-  },
-];
+import type {
+  DailyEcoSummaryDoc,
+  MenuItemDoc,
+  PrepType,
+  PublicMetricsDoc,
+  QueueStateDoc,
+} from '@/types/firestore';
 
 type OrderStepKey = 'placed' | 'accepted' | 'preparing' | 'ready' | 'pickedUp';
 const ORDER_STEPS: OrderStepKey[] = [
@@ -151,35 +51,171 @@ const ORDER_STEPS: OrderStepKey[] = [
   'pickedUp',
 ];
 
+function getPrepTypeKey(
+  prepType: PrepType
+): 'typeA' | 'typeB' | 'typeC' | 'typeD' {
+  if (prepType === 'A') return 'typeA';
+  if (prepType === 'B') return 'typeB';
+  if (prepType === 'D') return 'typeD';
+  return 'typeC';
+}
+
 export function LandingPage() {
   const tHero = useTranslations('hero');
   const tCounters = useTranslations('counters');
   const tPopular = useTranslations('popular');
-  const tSkip = useTranslations('skipQueue');
+  const tLiveEta = useTranslations('liveEta');
   const tLive = useTranslations('liveStatus');
-  const tPre = useTranslations('preOrder');
+  const tFlow = useTranslations('orderFlow');
   const tGreen = useTranslations('greenCampus');
   const tFooter = useTranslations('footer');
   const { locale, toggleLocale } = useAppPreferences();
 
+  const [menuItems, setMenuItems] = useState<MenuItemDoc[]>([]);
+  const [menuLoaded, setMenuLoaded] = useState(false);
+  const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
+  const [publicMetrics, setPublicMetrics] = useState<PublicMetricsDoc | null>(
+    null
+  );
+  const [ecoSummaries, setEcoSummaries] = useState<DailyEcoSummaryDoc[]>([]);
+
   const [etaQty, setEtaQty] = useState<number>(2);
   const [activeStepIndex, setActiveStepIndex] = useState<number>(3);
-  const [selectedSlotId, setSelectedSlotId] = useState<string>('slot-1040');
 
-  const liveEta = calculateInstantEtaRange({
-    queueWaitMinutes: 5,
-    qty: etaQty,
-    batchSize: 2,
-    batchTimeMinutes: 5,
-    bufferMinutes: 2,
-  });
+  useEffect(() => {
+    const unsubMenu = subscribeMenuItems(
+      (items) => {
+        setMenuItems(items);
+        setMenuLoaded(true);
+      },
+      () => {
+        setMenuLoaded(true);
+      }
+    );
+    const unsubQueue = subscribeQueueState(setQueueState, () => {});
+    const unsubMetrics = subscribePublicMetrics(setPublicMetrics, () => {});
+    const unsubEco = subscribeDailyEcoSummaries(90, setEcoSummaries, () => {});
 
-  const selectedSlot =
-    INTERVAL_SLOTS.find((s) => s.id === selectedSlotId) ?? INTERVAL_SLOTS[0];
-  const selectedAlloc = calculateSlotAllocation(selectedSlot.totalCapacity);
-  const selectedAlert = getCapacityAlertLevel(
-    selectedSlot.bookedCount,
-    selectedAlloc.onlineCapacity
+    return () => {
+      unsubMenu();
+      unsubQueue();
+      unsubMetrics();
+      unsubEco();
+    };
+  }, []);
+
+  const resolvedQueue = useMemo(
+    () => resolveEffectiveQueueState(queueState),
+    [queueState]
+  );
+
+  const etaContext = useMemo(
+    () => ({
+      kitchenDelayMinutes: resolvedQueue.kitchenDelayMinutes,
+      queueStatus: resolvedQueue.queueStatus,
+      busyReason: resolvedQueue.busyReason,
+      delayNote: resolvedQueue.delayNote,
+    }),
+    [resolvedQueue]
+  );
+
+  const featuredDish = useMemo(() => {
+    if (menuItems.length === 0) return null;
+    return (
+      menuItems.find((item) => item.featured && item.availabilityStatus !== 'UNAVAILABLE') ??
+      menuItems.find((item) => item.featured) ??
+      menuItems.find((item) => item.availabilityStatus !== 'UNAVAILABLE') ??
+      menuItems[0]
+    );
+  }, [menuItems]);
+
+  const showcaseDishes = useMemo(() => menuItems.slice(0, 4), [menuItems]);
+
+  const featuredEta = useMemo(() => {
+    if (!featuredDish) return null;
+    return calculateItemPreviewEta(
+      resolvedQueue.pendingQtyByItem,
+      {
+        itemId: featuredDish.id,
+        name: featuredDish.name,
+        prepType: featuredDish.prepType,
+        availabilityStatus: featuredDish.availabilityStatus,
+        qty: 1,
+        batchSize: featuredDish.batchSize,
+        batchTimeMinutes: featuredDish.batchTimeMinutes,
+        bufferMinutes: featuredDish.bufferMinutes,
+      },
+      etaContext
+    );
+  }, [featuredDish, resolvedQueue.pendingQtyByItem, etaContext]);
+
+  const interactiveEta = useMemo(() => {
+    const targetItem = featuredDish ?? {
+      id: 'standard-batch',
+      name: locale === 'hi' ? 'मानक बैच आइटम' : 'Standard Batch Dish',
+      prepType: 'B' as PrepType,
+      availabilityStatus: 'AVAILABLE' as const,
+      batchSize: 4,
+      batchTimeMinutes: 5,
+      bufferMinutes: 2,
+    };
+    return calculateItemPreviewEta(
+      resolvedQueue.pendingQtyByItem,
+      {
+        itemId: targetItem.id,
+        name: targetItem.name,
+        prepType: targetItem.prepType,
+        availabilityStatus:
+          targetItem.availabilityStatus === 'UNAVAILABLE'
+            ? 'AVAILABLE'
+            : targetItem.availabilityStatus,
+        qty: etaQty,
+        batchSize: targetItem.batchSize,
+        batchTimeMinutes: targetItem.batchTimeMinutes,
+        bufferMinutes: targetItem.bufferMinutes,
+      },
+      etaContext
+    );
+  }, [featuredDish, etaQty, resolvedQueue.pendingQtyByItem, etaContext, locale]);
+
+  const totalOrdersCount = publicMetrics?.totalOrders ?? 0;
+  const avgReadyMinutes = useMemo(() => {
+    if (!publicMetrics || publicMetrics.readyOrdersCount <= 0) return 0;
+    return Number(
+      (publicMetrics.totalReadyMinutes / publicMetrics.readyOrdersCount).toFixed(
+        1
+      )
+    );
+  }, [publicMetrics]);
+
+  const totalCompostKg = useMemo(
+    () =>
+      Number(
+        ecoSummaries
+          .reduce((sum, row) => sum + (row.compostProducedKg ?? 0), 0)
+          .toFixed(1)
+      ),
+    [ecoSummaries]
+  );
+
+  const totalWaterReusedL = useMemo(
+    () =>
+      Math.round(
+        ecoSummaries.reduce(
+          (sum, row) => sum + (row.wastewaterReusedLitres ?? 0),
+          0
+        )
+      ),
+    [ecoSummaries]
+  );
+
+  const queueLoadPct = Math.min(
+    100,
+    Math.round(
+      (resolvedQueue.activeOrderCount /
+        Math.max(1, resolvedQueue.manualActiveLimit)) *
+        100
+    )
   );
 
   const handlePreviewToast = () => {
@@ -193,9 +229,9 @@ export function LandingPage() {
       <Navbar />
       <OfflineIndicator />
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         {/* HERO SECTION */}
-        <section className="mx-auto max-w-7xl px-4 pt-6 pb-8 sm:px-6 lg:px-8 lg:pt-10">
+        <section className="mx-auto max-w-7xl px-4 pt-10 pb-8 sm:px-6 sm:pt-12 lg:px-8 lg:pt-12">
           <div className="mealo-hero-gradient overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-10 lg:p-12">
             <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12 lg:gap-10">
               <motion.div
@@ -239,34 +275,91 @@ export function LandingPage() {
                 transition={{ duration: 0.4, delay: 0.08 }}
                 className="lg:col-span-5"
               >
-                <div className="relative h-64 w-full overflow-hidden rounded-2xl bg-black/20 shadow-lg sm:h-80 lg:h-full lg:min-h-[340px]">
-                  <Image
-                    src={heroBowlImg}
-                    alt="Fresh paneer and saffron basmati campus nourish bowl"
-                    fill
-                    priority
-                    referrerPolicy="no-referrer"
-                    className="object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
-                  <p className="absolute bottom-4 left-4 right-4 text-xs font-medium text-white sm:text-sm">
-                    {tHero('bowlCaption')}
-                  </p>
-                </div>
+                {featuredDish ? (
+                  <div className="relative h-64 w-full overflow-hidden rounded-2xl bg-black/25 shadow-lg sm:h-80 lg:h-full lg:min-h-[340px]">
+                    <MenuItemImage
+                      src={featuredDish.imageUrl}
+                      alt={locale === 'hi' ? featuredDish.nameHi : featuredDish.name}
+                      category={featuredDish.category}
+                      unavailable={featuredDish.availabilityStatus === 'UNAVAILABLE'}
+                      className="h-full w-full aspect-auto rounded-none"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/15" />
+
+                    <div className="absolute top-4 left-4 flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1 text-xs font-semibold text-[#1F2937] shadow-sm">
+                        <Sparkles className="h-3.5 w-3.5 text-[#2F9E44]" />
+                        {featuredDish.featured
+                          ? tHero('featuredLabel')
+                          : tHero('menuHighlightLabel')}
+                      </span>
+                    </div>
+
+                    <div className="absolute bottom-4 left-4 right-4 flex flex-col gap-2">
+                      <div className="flex items-end justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-heading truncate text-lg font-bold text-white sm:text-xl">
+                            {locale === 'hi'
+                              ? featuredDish.nameHi
+                              : featuredDish.name}
+                          </p>
+                          <p className="text-xs text-white/85">
+                            {featuredDish.category}
+                          </p>
+                        </div>
+                        <span className="font-heading shrink-0 rounded-xl bg-white/95 px-3 py-1 text-sm font-bold text-[#2F9E44] tabular-nums shadow-sm">
+                          {formatINR(featuredDish.price)}
+                        </span>
+                      </div>
+
+                      {featuredEta && (
+                        <div className="inline-flex w-fit items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 shadow-sm">
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {featuredEta.kind === 'UNAVAILABLE'
+                              ? tPopular('unavailable')
+                              : featuredEta.kind === 'INSTANT'
+                                ? featuredEta.rangeText
+                                : locale === 'hi'
+                                  ? `अभी ऑर्डर करने पर ~${featuredEta.minMinutes}–${featuredEta.maxMinutes} मिनट`
+                                  : `Ready in ${featuredEta.minMinutes}–${featuredEta.maxMinutes} min`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex h-64 w-full flex-col items-center justify-center rounded-2xl border border-white/25 bg-white/10 p-6 text-center backdrop-blur-sm sm:h-80 lg:h-full lg:min-h-[340px]">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/20 text-white">
+                      <UtensilsCrossed className="h-7 w-7" />
+                    </div>
+                    <p className="font-heading mt-4 text-lg font-bold text-white">
+                      {menuLoaded ? tHero('emptyTitle') : 'Mealo Smart Canteen'}
+                    </p>
+                    <p className="mt-2 max-w-xs text-xs leading-relaxed text-white/85 sm:text-sm">
+                      {tHero('emptySubtitle')}
+                    </p>
+                  </div>
+                )}
               </motion.div>
             </div>
           </div>
 
-          {/* 4-COLUMN ANIMATED COUNTERS STRIP */}
+          {/* 4-COLUMN LIVE COUNTERS STRIP */}
           <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Card>
               <CardContent className="p-5">
                 <p className="font-heading text-2xl font-bold text-[#2F9E44] sm:text-3xl">
-                  <AnimatedCounter target={12400} suffix="+" />
+                  <AnimatedCounter target={totalOrdersCount} />
                 </p>
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
-                  {tCounters('mealsServedLabel')}
+                  {tCounters('ordersCountLabel')}
                 </p>
+                {totalOrdersCount === 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-[#2F9E44]">
+                    {tCounters('beFirstToOrder')}
+                  </p>
+                )}
               </CardContent>
             </Card>
 
@@ -274,14 +367,19 @@ export function LandingPage() {
               <CardContent className="p-5">
                 <p className="font-heading text-2xl font-bold text-[#FF8A3D] sm:text-3xl">
                   <AnimatedCounter
-                    target={4.2}
-                    decimals={1}
-                    unit={tCounters('avgPickupUnit')}
+                    target={avgReadyMinutes}
+                    decimals={avgReadyMinutes > 0 ? 1 : 0}
+                    unit={tCounters('avgReadyUnit')}
                   />
                 </p>
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
-                  {tCounters('avgPickupLabel')}
+                  {tCounters('avgReadyLabel')}
                 </p>
+                {avgReadyMinutes === 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-[#FF8A3D]">
+                    {tCounters('beFirstToOrder')}
+                  </p>
+                )}
               </CardContent>
             </Card>
 
@@ -289,13 +387,19 @@ export function LandingPage() {
               <CardContent className="p-5">
                 <p className="font-heading text-2xl font-bold text-[#2F9E44] sm:text-3xl">
                   <AnimatedCounter
-                    target={380}
+                    target={totalCompostKg}
+                    decimals={totalCompostKg > 0 && totalCompostKg % 1 !== 0 ? 1 : 0}
                     unit={tCounters('wasteUnit')}
                   />
                 </p>
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
                   {tCounters('wasteCompostedLabel')}
                 </p>
+                {totalCompostKg === 0 && (
+                  <p className="mt-1 text-[11px] text-[var(--mealo-muted)]">
+                    {tCounters('noEcoDataYet')}
+                  </p>
+                )}
               </CardContent>
             </Card>
 
@@ -303,22 +407,27 @@ export function LandingPage() {
               <CardContent className="p-5">
                 <p className="font-heading text-2xl font-bold text-[#3B82F6] sm:text-3xl">
                   <AnimatedCounter
-                    target={18500}
+                    target={totalWaterReusedL}
                     unit={tCounters('waterUnit')}
                   />
                 </p>
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
                   {tCounters('waterReusedLabel')}
                 </p>
+                {totalWaterReusedL === 0 && (
+                  <p className="mt-1 text-[11px] text-[var(--mealo-muted)]">
+                    {tCounters('noEcoDataYet')}
+                  </p>
+                )}
               </CardContent>
             </Card>
           </div>
         </section>
 
-        {/* POPULAR FOOD PHOTO CARDS WITH HOVER ZOOM */}
+        {/* LIVE MENU PHOTO CARDS */}
         <section
           id="menu"
-          className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8"
+          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8"
         >
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
@@ -338,68 +447,113 @@ export function LandingPage() {
             </Link>
           </div>
 
-          <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {FEATURED_DISHES.map((dish) => (
-              <Card
-                key={dish.id}
-                className="group overflow-hidden transition-shadow hover:shadow-lg"
-              >
-                <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#EADFD0]/40">
-                  <Image
-                    src={dish.image}
-                    alt={locale === 'hi' ? dish.nameHi : dish.nameEn}
-                    fill
-                    referrerPolicy="no-referrer"
-                    className="object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                </div>
-                <CardContent className="p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="font-heading text-base font-semibold leading-snug">
-                      {locale === 'hi' ? dish.nameHi : dish.nameEn}
-                    </h3>
-                    <span className="font-heading text-base font-bold text-[#2F9E44] tabular-nums shrink-0">
-                      {formatINR(dish.price)}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[var(--mealo-muted)]">
-                    <span>{tPopular(dish.prepTypeKey)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {locale === 'hi' ? dish.etaLabelHi : dish.etaLabelEn}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{dish.calories} kcal</span>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+          {showcaseDishes.length === 0 ? (
+            <Card className="mt-8 border-dashed p-10 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2F9E44]/10 text-[#2F9E44]">
+                <UtensilsCrossed className="h-6 w-6" />
+              </div>
+              <h3 className="font-heading mt-4 text-lg font-semibold">
+                {tPopular('emptyTitle')}
+              </h3>
+              <p className="mx-auto mt-1.5 max-w-md text-sm text-[var(--mealo-muted)]">
+                {tPopular('emptyDesc')}
+              </p>
+            </Card>
+          ) : (
+            <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+              {showcaseDishes.map((dish) => {
+                const preview = calculateItemPreviewEta(
+                  resolvedQueue.pendingQtyByItem,
+                  {
+                    itemId: dish.id,
+                    name: dish.name,
+                    prepType: dish.prepType,
+                    availabilityStatus: dish.availabilityStatus,
+                    qty: 1,
+                    batchSize: dish.batchSize,
+                    batchTimeMinutes: dish.batchTimeMinutes,
+                    bufferMinutes: dish.bufferMinutes,
+                  },
+                  etaContext
+                );
+
+                return (
+                  <Card
+                    key={dish.id}
+                    className="group overflow-hidden transition-shadow hover:shadow-lg"
+                  >
+                    <MenuItemImage
+                      src={dish.imageUrl}
+                      alt={locale === 'hi' ? dish.nameHi : dish.name}
+                      category={dish.category}
+                      unavailable={dish.availabilityStatus === 'UNAVAILABLE'}
+                      className="rounded-none"
+                    />
+                    <CardContent className="p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <h3 className="font-heading text-base font-semibold leading-snug">
+                          {locale === 'hi' ? dish.nameHi : dish.name}
+                        </h3>
+                        <span className="font-heading text-base font-bold text-[#2F9E44] tabular-nums shrink-0">
+                          {formatINR(dish.price)}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[var(--mealo-muted)]">
+                        <span>{tPopular(getPrepTypeKey(dish.prepType))}</span>
+                        {dish.calories ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">{dish.calories} kcal</span>
+                          </>
+                        ) : null}
+                      </div>
+                      <div className="mt-3">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            preview.kind === 'UNAVAILABLE'
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {preview.kind === 'UNAVAILABLE'
+                              ? tPopular('unavailable')
+                              : preview.rangeText}
+                          </span>
+                        </span>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
         </section>
 
-        {/* 01. SKIP THE QUEUE */}
+        {/* 01. LIVE ETA BEFORE YOU PAY */}
         <section
-          id="skip-queue"
-          className="border-y border-[var(--mealo-border)] bg-[var(--mealo-surface)]/70 py-14"
+          id="live-eta"
+          className="scroll-mt-24 border-y border-[var(--mealo-border)] bg-[var(--mealo-surface)]/70 py-14"
         >
           <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
             <div className="lg:col-span-6">
               <p className="text-sm font-semibold text-[#2F9E44]">
-                {tSkip('kicker')}
+                {tLiveEta('kicker')}
               </p>
               <h2 className="font-heading mt-2 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
-                {tSkip('title')}
+                {tLiveEta('title')}
               </h2>
               <p className="mt-3 text-base leading-relaxed text-[var(--mealo-muted)]">
-                {tSkip('description')}
+                {tLiveEta('description')}
               </p>
 
               <div className="mt-6 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
                 <p className="text-xs font-semibold text-[var(--mealo-muted)]">
-                  {tSkip('formulaTitle')}
+                  {tLiveEta('formulaTitle')}
                 </p>
                 <p className="mt-1 font-mono text-xs text-[var(--mealo-charcoal)] sm:text-sm">
-                  {tSkip('formulaExpr')}
+                  {tLiveEta('formulaExpr')}
                 </p>
               </div>
             </div>
@@ -409,13 +563,20 @@ export function LandingPage() {
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--mealo-border)] pb-5">
                   <div>
                     <p className="text-xs font-medium text-[var(--mealo-muted)]">
-                      {tSkip('sampleEtaLabel')}
+                      {tLiveEta('sampleEtaLabel')}
+                      {featuredDish
+                        ? ` · ${locale === 'hi' ? featuredDish.nameHi : featuredDish.name}`
+                        : ''}
                     </p>
                     <p className="font-heading mt-1 text-3xl font-bold text-[#FF8A3D] tabular-nums">
-                      {liveEta.minMinutes}–{liveEta.maxMinutes}{' '}
-                      <span className="text-base font-semibold text-[var(--mealo-charcoal)]">
-                        {tCounters('avgPickupUnit')}
-                      </span>
+                      {interactiveEta.kind === 'INSTANT'
+                        ? interactiveEta.rangeText
+                        : `${interactiveEta.minMinutes}–${interactiveEta.maxMinutes}`}{' '}
+                      {interactiveEta.kind !== 'INSTANT' && (
+                        <span className="text-base font-semibold text-[var(--mealo-charcoal)]">
+                          {tCounters('avgReadyUnit')}
+                        </span>
+                      )}
                     </p>
                   </div>
 
@@ -444,24 +605,24 @@ export function LandingPage() {
                     </div>
                     <div>
                       <p className="font-heading text-sm font-semibold">
-                        {tSkip('qrTitle')} · #ML-1042
+                        {tLiveEta('qrTitle')}
                       </p>
                       <p className="text-xs text-[var(--mealo-muted)]">
-                        {tSkip('qrHint')}
+                        {tLiveEta('qrHint')}
                       </p>
                     </div>
                   </div>
-                  <Badge variant="success">{tSkip('instantBadge')}</Badge>
+                  <Badge variant="success">{tLiveEta('instantBadge')}</Badge>
                 </div>
               </Card>
             </div>
           </div>
         </section>
 
-        {/* 02. LIVE ORDER STATUS */}
+        {/* 02. ORDER FLOW & LIVE STATUS */}
         <section
           id="live-status"
-          className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8"
+          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8"
         >
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
             <div className="max-w-2xl">
@@ -530,21 +691,21 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 03. PRE-ORDER FOR INTERVAL (10-MIN SLOTS + 20% WALK-IN + 80%/100% ALERTS) */}
+        {/* 03. LIVE KITCHEN QUEUE & ADVANCE NEEDED-BY */}
         <section
-          id="pre-order"
-          className="border-y border-[var(--mealo-border)] bg-[var(--mealo-surface)]/70 py-14"
+          id="order-flow"
+          className="scroll-mt-24 border-y border-[var(--mealo-border)] bg-[var(--mealo-surface)]/70 py-14"
         >
           <div className="mx-auto grid max-w-7xl grid-cols-1 items-start gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
             <div className="lg:col-span-5">
               <p className="text-sm font-semibold text-[#2F9E44]">
-                {tPre('kicker')}
+                {tFlow('kicker')}
               </p>
               <h2 className="font-heading mt-2 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
-                {tPre('title')}
+                {tFlow('title')}
               </h2>
               <p className="mt-3 text-base leading-relaxed text-[var(--mealo-muted)]">
-                {tPre('description')}
+                {tFlow('description')}
               </p>
 
               <Card className="mt-6 p-5">
@@ -552,20 +713,30 @@ export function LandingPage() {
                   <div className="flex items-center gap-2.5">
                     <Clock className="h-4 w-4 text-[#FF8A3D]" />
                     <span className="text-xs font-medium text-[var(--mealo-muted)]">
-                      {tPre('kitchenStartLabel')}
+                      {tFlow('activeOrdersLabel')}
                     </span>
                   </div>
                   <span className="font-heading text-sm font-bold text-[#2F9E44] tabular-nums">
-                    {selectedSlot.kitchenStartLabel}
+                    {resolvedQueue.activeOrderCount} / {resolvedQueue.manualActiveLimit}
                   </span>
                 </div>
+                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#EADFD0] dark:bg-[#26332C]">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      resolvedQueue.activeOrderCount >=
+                      resolvedQueue.manualActiveLimit
+                        ? 'bg-[#EF4444]'
+                        : 'bg-[#2F9E44]'
+                    }`}
+                    style={{ width: `${queueLoadPct}%` }}
+                  />
+                </div>
                 <div className="mt-3 flex items-center justify-between border-t border-[var(--mealo-border)] pt-3 text-xs text-[var(--mealo-muted)]">
+                  <span>{tFlow('delayLabel')}</span>
                   <span>
-                    {tPre('slotWord')} {selectedSlot.windowLabel} · {selectedSlot.bookedCount}/
-                    {selectedAlloc.onlineCapacity} {tPre('onlineLabel')}
-                  </span>
-                  <span>
-                    {selectedAlloc.walkInReserveCount} {tPre('walkInReservedSuffix')}
+                    {resolvedQueue.kitchenDelayMinutes > 0
+                      ? `+${resolvedQueue.kitchenDelayMinutes} min`
+                      : tFlow('noDelay')}
                   </span>
                 </div>
               </Card>
@@ -573,86 +744,64 @@ export function LandingPage() {
 
             <div className="lg:col-span-7">
               <Card className="p-6">
-                <div className="flex flex-col justify-between gap-2 border-b border-[var(--mealo-border)] pb-4 sm:flex-row sm:items-center">
-                  <h3 className="font-heading text-base font-semibold">
-                    {tPre('slotHeader')}
-                  </h3>
-                  <span className="text-xs text-[var(--mealo-muted)]">
-                    {tPre('walkInNote')}
-                  </span>
+                <div className="flex flex-col justify-between gap-3 border-b border-[var(--mealo-border)] pb-4 sm:flex-row sm:items-center">
+                  <div>
+                    <h3 className="font-heading text-base font-semibold">
+                      {tFlow('queueHeader')}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
+                      {tFlow('queueNote')}
+                    </p>
+                  </div>
+
+                  <Badge
+                    variant={
+                      resolvedQueue.queueStatus === 'ACCEPTING'
+                        ? 'success'
+                        : 'danger'
+                    }
+                  >
+                    {resolvedQueue.queueStatus === 'ACCEPTING'
+                      ? tFlow('accepting')
+                      : tFlow('busy')}
+                  </Badge>
                 </div>
 
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {INTERVAL_SLOTS.map((slot) => {
-                    const alloc = calculateSlotAllocation(slot.totalCapacity);
-                    const alert = getCapacityAlertLevel(
-                      slot.bookedCount,
-                      alloc.onlineCapacity
-                    );
-                    const isSelected = slot.id === selectedSlotId;
-                    const pct = Math.round(
-                      (slot.bookedCount / alloc.onlineCapacity) * 100
-                    );
+                  <div className="flex flex-col justify-between rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)]/60 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-heading text-sm font-bold">
+                        {tFlow('batchQueueTitle')}
+                      </span>
+                      <Badge variant="success">FCFS</Badge>
+                    </div>
+                    <p className="mt-2.5 text-xs leading-relaxed text-[var(--mealo-muted)]">
+                      {tFlow('batchQueueDesc')}
+                    </p>
+                    <div className="mt-3 border-t border-[var(--mealo-border)] pt-2.5 text-xs text-[var(--mealo-muted)]">
+                      {tFlow('batchQueueFooter')}
+                    </div>
+                  </div>
 
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        onClick={() => setSelectedSlotId(slot.id)}
-                        className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition-all ${
-                          isSelected
-                            ? 'border-[#2F9E44] bg-[#2F9E44]/6 ring-2 ring-[#2F9E44]/20'
-                            : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)]/60 hover:bg-[var(--mealo-cream)]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-heading text-base font-bold tabular-nums">
-                            {slot.windowLabel}
-                          </span>
-                          {slot.manualStatus === 'CLOSED' ? (
-                            <Badge variant="danger">{tPre('closed')}</Badge>
-                          ) : alert === 'FULL_100' ? (
-                            <Badge variant="danger">{tPre('full100')}</Badge>
-                          ) : alert === 'WARNING_80' ? (
-                            <Badge variant="warning">{tPre('alert80')}</Badge>
-                          ) : (
-                            <Badge variant="success">{tPre('open')}</Badge>
-                          )}
-                        </div>
-
-                        <div className="mt-3">
-                          <div className="flex items-center justify-between text-xs text-[var(--mealo-muted)] tabular-nums">
-                            <span>
-                              {slot.bookedCount}/{alloc.onlineCapacity} {tPre('onlineLabel')} (
-                              {pct}%)
-                            </span>
-                            <span>
-                              +{alloc.walkInReserveCount} {tPre('walkInLabel')}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#EADFD0] dark:bg-[#26332C]">
-                            <div
-                              className={`h-full rounded-full ${
-                                alert === 'FULL_100'
-                                  ? 'bg-[#EF4444]'
-                                  : alert === 'WARNING_80'
-                                    ? 'bg-[#F59E0B]'
-                                    : 'bg-[#2F9E44]'
-                              }`}
-                              style={{ width: `${Math.min(100, pct)}%` }}
-                            />
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+                  <div className="flex flex-col justify-between rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)]/60 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-heading text-sm font-bold">
+                        {tFlow('advanceTitle')}
+                      </span>
+                      <Badge variant="warning">Needed-by</Badge>
+                    </div>
+                    <p className="mt-2.5 text-xs leading-relaxed text-[var(--mealo-muted)]">
+                      {tFlow('advanceDesc')}
+                    </p>
+                    <div className="mt-3 border-t border-[var(--mealo-border)] pt-2.5 text-xs text-[var(--mealo-muted)]">
+                      {tFlow('advanceFooter')}
+                    </div>
+                  </div>
                 </div>
 
-                {selectedAlert !== 'NORMAL' && (
-                  <p className="mt-4 text-xs font-medium text-[var(--mealo-muted)]">
-                    {tPre('capacityRuleNote')}
-                  </p>
-                )}
+                <p className="mt-4 text-xs font-medium text-[var(--mealo-muted)]">
+                  {tFlow('ruleNote')}
+                </p>
               </Card>
             </div>
           </div>
@@ -661,7 +810,7 @@ export function LandingPage() {
         {/* 04. GREEN CAMPUS (COMPOST + WATER REUSE) */}
         <section
           id="green-campus"
-          className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8"
+          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8"
         >
           <div className="max-w-2xl">
             <p className="text-sm font-semibold text-[#2F9E44]">
@@ -688,7 +837,9 @@ export function LandingPage() {
               </p>
               <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
                 <Leaf className="h-4 w-4" />
-                <span>{tGreen('compostMetric')}</span>
+                <span className="tabular-nums">
+                  {totalCompostKg} {tGreen('compostSuffix')}
+                </span>
               </div>
             </Card>
 
@@ -704,7 +855,9 @@ export function LandingPage() {
               </p>
               <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-[#3B82F6]">
                 <ShieldCheck className="h-4 w-4" />
-                <span>{tGreen('waterMetric')}</span>
+                <span className="tabular-nums">
+                  {totalWaterReusedL.toLocaleString('en-IN')} {tGreen('waterSuffix')}
+                </span>
               </div>
             </Card>
           </div>
@@ -753,7 +906,9 @@ export function LandingPage() {
               </li>
               <li>
                 <Link href="/display" className="hover:text-[#2F9E44]">
-                  {locale === 'hi' ? 'काउंटर डिस्प्ले बोर्ड (/display)' : 'Counter Display Board (/display)'}
+                  {locale === 'hi'
+                    ? 'काउंटर डिस्प्ले बोर्ड (/display)'
+                    : 'Counter Display Board (/display)'}
                 </Link>
               </li>
             </ul>

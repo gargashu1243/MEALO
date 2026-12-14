@@ -66,7 +66,14 @@ export function resolveItemCancelBufferMinutes(item: {
 export function computePerItemDeadlines(
   order: Pick<
     OrderDoc,
-    'mode' | 'items' | 'createdAt' | 'slotStartTime' | 'kitchenStartTime' | 'readyByTime' | 'delayMinutes'
+    | 'mode'
+    | 'items'
+    | 'createdAt'
+    | 'neededByTime'
+    | 'slotStartTime'
+    | 'kitchenStartTime'
+    | 'readyByTime'
+    | 'delayMinutes'
   >,
   nowMs: number
 ): PerItemCancellationDeadline[] {
@@ -85,14 +92,15 @@ export function computePerItemDeadlines(
     }));
   }
 
-  const slotStartMs =
+  const targetMs =
+    order.neededByTime?.toMillis?.() ??
     order.slotStartTime?.toMillis?.() ??
     order.readyByTime?.toMillis?.() ??
     createdMs + 30 * 60_000;
 
   return order.items.map((item: OrderItemSnapshot) => {
     const itemKitchenStartMs = calculateKitchenStartTimeMs({
-      slotStartMs,
+      slotStartMs: targetMs,
       qty: item.qty,
       batchSize: Math.max(1, item.batchSize || 1),
       batchTimeMinutes: Math.max(0, item.batchTimeMinutes || 5),
@@ -117,8 +125,10 @@ export function evaluateOrderCancellation(
     OrderDoc,
     | 'mode'
     | 'status'
+    | 'advanceApprovalStatus'
     | 'items'
     | 'createdAt'
+    | 'neededByTime'
     | 'slotStartTime'
     | 'kitchenStartTime'
     | 'readyByTime'
@@ -150,6 +160,7 @@ export function evaluateOrderCancellation(
     };
   }
 
+  // Once Staff taps PREPARING (or READY), self-cancellation requires Admin approval
   if (order.status === 'PREPARING' || order.status === 'READY') {
     return {
       mode: order.mode,
@@ -162,7 +173,7 @@ export function evaluateOrderCancellation(
       blockingReason:
         'Kitchen has already started preparing this order. Self-cancellation is locked; submit an Admin approval request.',
       policySummary:
-        'After PREPARING, cancellation requires an Admin approval request.',
+        'After PREPARING begins, cancellation requires an Admin approval request.',
     };
   }
 
@@ -182,7 +193,7 @@ export function evaluateOrderCancellation(
         blockingReason:
           '2-minute instant order grace period has passed. Request Admin approval to cancel.',
         policySummary:
-          'Instant orders allow self-cancellation within 2 minutes if preparation has not started.',
+          'Instant orders allow free self-cancellation within 2 minutes if Staff has not tapped Preparing.',
       };
     }
 
@@ -196,15 +207,34 @@ export function evaluateOrderCancellation(
       perItemDeadlines,
       blockingReason: null,
       policySummary:
-        'Within 2-minute grace window (prep not started). Instant wallet refund applies on cancel.',
+        'Within 2-minute grace window (before Preparing). Instant wallet refund applies on cancel.',
     };
   }
 
-  // PRE_ORDER with status PLACED or ACCEPTED
-  const pastItemDeadline =
-    earliestDeadlineMs !== null ? nowMs > earliestDeadlineMs : true;
+  // ADVANCE (or historical PRE_ORDER) while PLACED or ACCEPTED
+  if (
+    order.mode === 'ADVANCE' &&
+    order.advanceApprovalStatus === 'PENDING_APPROVAL'
+  ) {
+    return {
+      mode: order.mode,
+      status: order.status,
+      canSelfCancel: true,
+      requiresAdminApproval: false,
+      isTerminal: false,
+      effectiveDeadlineMs: earliestDeadlineMs,
+      perItemDeadlines,
+      blockingReason: null,
+      policySummary:
+        'Advance order is awaiting Staff/Admin approval. You may self-cancel anytime before approval & prep.',
+    };
+  }
 
-  if (pastItemDeadline) {
+  // Approved ADVANCE or historical PRE_ORDER: allowed anytime before Staff taps Preparing (unless past item cutoff)
+  const pastItemDeadline =
+    earliestDeadlineMs !== null ? nowMs > earliestDeadlineMs : false;
+
+  if (order.mode === 'PRE_ORDER' && pastItemDeadline) {
     return {
       mode: order.mode,
       status: order.status,
@@ -214,9 +244,9 @@ export function evaluateOrderCancellation(
       effectiveDeadlineMs: earliestDeadlineMs,
       perItemDeadlines,
       blockingReason:
-        'One or more items have passed their cancellation deadline (kitchenStartTime − cancel buffer). Submit an Admin approval request.',
+        'Cancellation cutoff has passed. Submit an Admin approval request.',
       policySummary:
-        'Pre-order self-cancellation deadline is kitchenStartTime minus item cancel buffer.',
+        'Historical pre-order cancellation cutoff elapsed.',
     };
   }
 
@@ -230,7 +260,7 @@ export function evaluateOrderCancellation(
     perItemDeadlines,
     blockingReason: null,
     policySummary:
-      'Eligible for instant self-cancellation & wallet refund before earliest item cutoff.',
+      'Eligible for instant self-cancellation & wallet refund until kitchen taps Preparing.',
   };
 }
 
@@ -262,4 +292,12 @@ export function getOrderExpiryStatus(
 
 export function roundCurrency(value: number): number {
   return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+export function calculateRefundAmount(
+  totalAmount: number,
+  refundPercent: number = 100
+): number {
+  const clampedPct = Math.max(0, Math.min(100, Number(refundPercent) || 0));
+  return roundCurrency(Math.max(0, totalAmount) * (clampedPct / 100));
 }

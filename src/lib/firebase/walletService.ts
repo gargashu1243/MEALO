@@ -24,6 +24,11 @@ import {
   emitNotificationEvent,
   syncCounterDisplayToken,
 } from '@/lib/firebase/notificationService';
+import {
+  buildQueueCounterMutation,
+  estimateOrderOwnPrepMinutes,
+  isOrderCountedInQueue,
+} from '@/lib/firebase/queueHelpers';
 import type {
   CancellationRequestDoc,
   OrderDoc,
@@ -405,6 +410,7 @@ export async function studentCancelOrderWithRefund(params: {
         liveOrder.mode === 'PRE_ORDER' && liveOrder.slotId
           ? doc(db, 'time_slots', liveOrder.slotId)
           : null;
+      const countsInQueue = isOrderCountedInQueue(liveOrder);
       const paymentRef = liveOrder.paymentId
         ? doc(db, 'payments', liveOrder.paymentId)
         : null;
@@ -412,7 +418,7 @@ export async function studentCancelOrderWithRefund(params: {
 
       const [slotSnap, queueSnap, paymentSnap, walletSnap] = await Promise.all([
         slotRef ? tx.get(slotRef) : Promise.resolve(null),
-        liveOrder.mode === 'INSTANT' ? tx.get(queueRef) : Promise.resolve(null),
+        countsInQueue ? tx.get(queueRef) : Promise.resolve(null),
         paymentRef ? tx.get(paymentRef) : Promise.resolve(null),
         tx.get(walletRef),
       ]);
@@ -447,19 +453,22 @@ export async function studentCancelOrderWithRefund(params: {
         }
       }
 
-      if (liveOrder.mode === 'INSTANT' && queueSnap && queueSnap.exists()) {
-        const q = queueSnap.data() as QueueStateDoc;
-        if (q.activeOrderCount > 0) {
-          const avgPrep = Math.min(q.totalPendingPrepMinutes, 10);
-          tx.update(queueRef, {
-            activeOrderCount: Math.max(0, q.activeOrderCount - 1),
-            totalPendingPrepMinutes: Math.max(
-              0,
-              q.totalPendingPrepMinutes - avgPrep
-            ),
-            updatedAt: serverTimestamp(),
-          });
-        }
+      if (countsInQueue && queueSnap && queueSnap.exists()) {
+        const isStillPreparing = ['PLACED', 'ACCEPTED', 'PREPARING'].includes(
+          liveOrder.status
+        );
+        const ownPrep = isStillPreparing
+          ? estimateOrderOwnPrepMinutes(liveOrder.items)
+          : 0;
+        const mutation = buildQueueCounterMutation({
+          current: queueSnap.data() as QueueStateDoc,
+          deltaActiveOrders: -1,
+          deltaPrepMinutes: -ownPrep,
+          deltaItems: isStillPreparing
+            ? { items: liveOrder.items, direction: -1 }
+            : undefined,
+        });
+        tx.update(queueRef, mutation.payload);
       }
 
       if (paymentRef && paymentSnap && paymentSnap.exists()) {
@@ -774,6 +783,7 @@ export async function adminReviewCancellationRequest(params: {
         liveOrder.mode === 'PRE_ORDER' && liveOrder.slotId
           ? doc(db, 'time_slots', liveOrder.slotId)
           : null;
+      const countsInQueue = isOrderCountedInQueue(liveOrder);
       const paymentRef = liveOrder.paymentId
         ? doc(db, 'payments', liveOrder.paymentId)
         : null;
@@ -781,7 +791,7 @@ export async function adminReviewCancellationRequest(params: {
 
       const [slotSnap, queueSnap, paymentSnap, walletSnap] = await Promise.all([
         slotRef ? tx.get(slotRef) : Promise.resolve(null),
-        liveOrder.mode === 'INSTANT' ? tx.get(queueRef) : Promise.resolve(null),
+        countsInQueue ? tx.get(queueRef) : Promise.resolve(null),
         paymentRef ? tx.get(paymentRef) : Promise.resolve(null),
         tx.get(walletRef),
       ]);
@@ -825,19 +835,22 @@ export async function adminReviewCancellationRequest(params: {
         }
       }
 
-      if (liveOrder.mode === 'INSTANT' && queueSnap && queueSnap.exists()) {
-        const q = queueSnap.data() as QueueStateDoc;
-        if (q.activeOrderCount > 0) {
-          const avgPrep = Math.min(q.totalPendingPrepMinutes, 10);
-          tx.update(queueRef, {
-            activeOrderCount: Math.max(0, q.activeOrderCount - 1),
-            totalPendingPrepMinutes: Math.max(
-              0,
-              q.totalPendingPrepMinutes - avgPrep
-            ),
-            updatedAt: serverTimestamp(),
-          });
-        }
+      if (countsInQueue && queueSnap && queueSnap.exists()) {
+        const isStillPreparing = ['PLACED', 'ACCEPTED', 'PREPARING'].includes(
+          liveOrder.status
+        );
+        const ownPrep = isStillPreparing
+          ? estimateOrderOwnPrepMinutes(liveOrder.items)
+          : 0;
+        const mutation = buildQueueCounterMutation({
+          current: queueSnap.data() as QueueStateDoc,
+          deltaActiveOrders: -1,
+          deltaPrepMinutes: -ownPrep,
+          deltaItems: isStillPreparing
+            ? { items: liveOrder.items, direction: -1 }
+            : undefined,
+        });
+        tx.update(queueRef, mutation.payload);
       }
 
       if (paymentRef && paymentSnap && paymentSnap.exists()) {
@@ -1024,8 +1037,8 @@ export async function expireReadyOrderTransaction(params: {
       const expiry = getOrderExpiryStatus(live, Date.now());
       if (!expiry.isExpiredDue) return false;
 
-      const queueSnap =
-        live.mode === 'INSTANT' ? await tx.get(queueRef) : null;
+      const countsInQueue = isOrderCountedInQueue(live);
+      const queueSnap = countsInQueue ? await tx.get(queueRef) : null;
 
       tx.update(orderRef, {
         status: 'EXPIRED',
@@ -1033,15 +1046,13 @@ export async function expireReadyOrderTransaction(params: {
         updatedAt: serverTimestamp(),
       });
 
-      if (live.mode === 'INSTANT' && queueSnap && queueSnap.exists()) {
-        const q = queueSnap.data() as QueueStateDoc;
-        if (q.activeOrderCount > 0) {
-          tx.update(queueRef, {
-            activeOrderCount: Math.max(0, q.activeOrderCount - 1),
-            totalPendingPrepMinutes: Math.max(0, q.totalPendingPrepMinutes - 8),
-            updatedAt: serverTimestamp(),
-          });
-        }
+      if (countsInQueue && queueSnap && queueSnap.exists()) {
+        const mutation = buildQueueCounterMutation({
+          current: queueSnap.data() as QueueStateDoc,
+          deltaActiveOrders: -1,
+          deltaPrepMinutes: 0,
+        });
+        tx.update(queueRef, mutation.payload);
       }
 
       tx.set(auditRef, {

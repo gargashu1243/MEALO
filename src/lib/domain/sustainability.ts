@@ -255,7 +255,7 @@ export function getEcoTierLabel(ecoPoints: number): {
   }
   if (pts >= 30) {
     return {
-      tier: 'Eco Pre-Order Regular',
+      tier: 'Eco Queue Regular',
       nextThreshold: 100,
       progressPct: Math.min(100, Math.round(((pts - 30) / 70) * 100)),
     };
@@ -286,7 +286,7 @@ export function calculateStudentGreenMetrics(params: {
     if (ord.status !== 'PICKED_UP') continue;
     const itemCount = ord.items.reduce((sum, i) => sum + (i.qty || 0), 0);
     totalMealsServed += itemCount;
-    if (ord.mode === 'PRE_ORDER') {
+    if (ord.mode === 'ADVANCE' || ord.mode === 'PRE_ORDER') {
       preOrdersCompleted += 1;
     } else {
       instantCompleted += 1;
@@ -295,7 +295,7 @@ export function calculateStudentGreenMetrics(params: {
 
   const orderEarnedPoints = preOrdersCompleted * 10 + instantCompleted * 5;
   const ecoPoints = Math.max(Math.max(0, params.storedEcoPoints || 0), orderEarnedPoints);
-  // Pre-ordering helps kitchen batch accurately, avoiding ~0.12 kg prep waste per pre-order
+  // Planned advance orders help kitchen batch accurately, avoiding ~0.12 kg prep waste per order
   const estimatedFoodSavedKg = Number((preOrdersCompleted * 0.12).toFixed(2));
   const estimatedCo2SavedKg = Number((estimatedFoodSavedKg * 2.5).toFixed(2));
 

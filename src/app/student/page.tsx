@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Clock, GraduationCap, LogOut, QrCode, Utensils, Wallet } from 'lucide-react';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
+import { AnnouncementBanner } from '@/components/common/AnnouncementBanner';
 import { NotificationPreferencesPanel } from '@/components/common/NotificationPreferencesPanel';
 import { StudentGreenImpactCard } from '@/components/student/StudentGreenImpactCard';
 import { Badge } from '@/components/ui/badge';
@@ -14,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getRoleHomePath } from '@/lib/domain/auth';
 import { fetchRoleProfile } from '@/lib/firebase/authService';
+import { subscribeMenuItems } from '@/lib/firebase/menuService';
 import { subscribeStudentWallet } from '@/lib/firebase/walletService';
 import type { StudentDoc, WalletDoc } from '@/types/firestore';
 
@@ -22,6 +24,7 @@ export default function StudentPortalPage() {
   const { user, profile, authReady, logout } = useFirebase();
   const [studentDoc, setStudentDoc] = useState<StudentDoc | null>(null);
   const [wallet, setWallet] = useState<WalletDoc | null>(null);
+  const [menuCount, setMenuCount] = useState<number>(0);
   const [loadingDoc, setLoadingDoc] = useState(true);
 
   useEffect(() => {
@@ -45,13 +48,23 @@ export default function StudentPortalPage() {
       setWallet,
       () => {}
     );
-    return () => unsubWallet();
+    const unsubMenu = subscribeMenuItems(
+      (items) => setMenuCount(items.length),
+      () => {}
+    );
+    return () => {
+      unsubWallet();
+      unsubMenu();
+    };
   }, [authReady, user, profile, router]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8"
+      >
         {!authReady || !profile || profile.role !== 'student' ? (
           <div className="space-y-6">
             <Skeleton className="h-28 w-full" />
@@ -63,6 +76,7 @@ export default function StudentPortalPage() {
           </div>
         ) : (
           <div className="space-y-6">
+            <AnnouncementBanner role="student" />
             <Card className="p-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -132,7 +146,11 @@ export default function StudentPortalPage() {
                       <Utensils className="h-4 w-4" />
                       <span>Live Canteen Menu</span>
                     </div>
-                    <CardTitle className="text-lg">28 Pure Veg Dishes</CardTitle>
+                    <CardTitle className="text-lg">
+                      {menuCount > 0
+                        ? `${menuCount} Pure Veg Dishes`
+                        : 'No menu items yet'}
+                    </CardTitle>
                   </CardHeader>
                   <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
                     <p>
@@ -151,20 +169,19 @@ export default function StudentPortalPage() {
                   <CardHeader className="p-0 pb-2">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#FF8A3D]">
                       <Clock className="h-4 w-4" />
-                      <span>Interval Pre-Order</span>
+                      <span>Instant FCFS Queue</span>
                     </div>
-                    <CardTitle className="text-lg">10-Minute Slots</CardTitle>
+                    <CardTitle className="text-lg">Batch-Synced ETAs</CardTitle>
                   </CardHeader>
                   <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
                     <p>
-                      Lock break-time pickup slots ahead of rush hours for Shift{' '}
-                      {studentDoc?.shift ?? profile.shift ?? 1}.
+                      Join the live Shift {studentDoc?.shift ?? profile.shift ?? 1} queue with real-time batch wait ranges, or pick Needed-by times for advance dishes.
                     </p>
                     <Link
                       href="/student/cart"
                       className="inline-flex text-sm font-semibold text-[#FF8A3D] hover:underline"
                     >
-                      Open Cart &amp; Slots →
+                      Open Cart &amp; Checkout →
                     </Link>
                   </CardContent>
                 </Card>
@@ -200,10 +217,10 @@ export default function StudentPortalPage() {
                   <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
                   <div>
                     <p className="font-heading text-base font-semibold">
-                      Instant ETA, 10-Min Slots &amp; Signed QR Tokens Active
+                      Instant FCFS Queue, Advance Needed-By &amp; Signed QR Tokens Active
                     </p>
                     <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                      Reserve a 15-minute checkout hold, choose Instant or Shift {studentDoc?.shift ?? profile.shift ?? 1} pre-order slots, and track live kitchen status.
+                      Reserve a 15-minute checkout hold, view live batch-wait ETAs, request Needed-by times for advance items, and track kitchen status.
                     </p>
                   </div>
                 </div>

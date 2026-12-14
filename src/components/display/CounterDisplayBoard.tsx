@@ -249,19 +249,23 @@ export function CounterDisplayBoard() {
                 >
                   <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#86EFAC]">
                     <span className="inline-flex items-center gap-1.5">
-                      {item.mode === 'PRE_ORDER' ? (
+                      {item.mode === 'ADVANCE' || item.mode === 'PRE_ORDER' ? (
                         <Clock className="h-4 w-4" />
                       ) : (
                         <Flame className="h-4 w-4 text-[#FF8A3D]" />
                       )}
                       <span>
-                        {item.mode === 'PRE_ORDER'
+                        {item.mode === 'ADVANCE'
                           ? isHi
-                            ? 'प्री-ऑर्डर'
-                            : 'Pre-Order'
-                          : isHi
-                            ? 'इंस्टेंट'
-                            : 'Instant'}
+                            ? 'अग्रिम'
+                            : 'Advance'
+                          : item.mode === 'PRE_ORDER'
+                            ? isHi
+                              ? 'प्री-ऑर्डर'
+                              : 'Pre-Order'
+                            : isHi
+                              ? 'इंस्टेंट'
+                              : 'Instant'}
                       </span>
                     </span>
                     <span className="tabular-nums">

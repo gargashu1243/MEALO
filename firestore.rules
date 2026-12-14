@@ -232,7 +232,7 @@ service cloud.firestore {
           'batchSize', 'batchTimeMinutes', 'bufferMinutes', 'slotCapacity',
           'capacityMode', 'dailyLimit', 'cancelCutoffMinutes', 'cancelCutoffMode',
           'availabilityStatus', 'limitedQtyRemaining', 'slotAvailability',
-          'isVeg', 'imageKeyword', 'imageUrl', 'calories', 'allergens',
+          'isVeg', 'featured', 'imageKeyword', 'imageUrl', 'calories', 'allergens',
           'createdAt', 'updatedAt', 'updatedBy'
         ])
         && isValidId(data.id)
@@ -260,6 +260,7 @@ service cloud.firestore {
         && isOptionalInt(data, 'limitedQtyRemaining', 0, 2000)
         && (!('slotAvailability' in data) || (data.slotAvailability is map && data.slotAvailability.size() <= 48))
         && data.isVeg is bool
+        && isOptionalBool(data, 'featured')
         && data.imageKeyword is string && data.imageKeyword.size() >= 1 && data.imageKeyword.size() <= 120
         && data.imageUrl is string && data.imageUrl.size() <= 500
         && isOptionalInt(data, 'calories', 0, 5000)
@@ -295,7 +296,6 @@ service cloud.firestore {
         && data.walkInReserveCount is int && data.walkInReserveCount >= 0
         && data.onlineCapacity is int && data.onlineCapacity >= 0
         && (data.walkInReserveCount + data.onlineCapacity) == data.totalCapacity
-        && (data.walkInReserveCount * 5) >= data.totalCapacity
         && data.bookedCount is int && data.bookedCount >= 0 && data.bookedCount <= 5000
         && data.walkInCount is int && data.walkInCount >= 0 && data.walkInCount <= 5000
         && data.status in ['OPEN', 'CLOSED']
@@ -319,6 +319,8 @@ service cloud.firestore {
           'mode', 'orderChannel', 'items', 'totalAmount', 'status', 'shift',
           'idempotencyKey', 'paymentHoldId', 'paymentId', 'paymentMethod', 'paymentStatus',
           'refundId', 'refundStatus', 'cancellationRequestId',
+          'neededByTime', 'advanceApprovalStatus', 'advanceApprovedBy',
+          'advanceApprovedAt', 'advanceRejectionNote',
           'slotId', 'slotStartTime', 'slotEndTime', 'kitchenStartTime', 'readyByTime',
           'etaMinMinutes', 'etaMaxMinutes', 'delayMinutes',
           'createdAt', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
@@ -331,7 +333,7 @@ service cloud.firestore {
         && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80
         && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24 && data.tokenNumber.matches('^[A-Z0-9\\-]+$')
         && data.qrToken is string && data.qrToken.size() >= 8 && data.qrToken.size() <= 256
-        && data.mode in ['INSTANT', 'PRE_ORDER']
+        && data.mode in ['INSTANT', 'ADVANCE', 'PRE_ORDER']
         && (!('orderChannel' in data) || data.orderChannel in ['ONLINE', 'WALK_IN'])
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
         && data.items[0] is map
@@ -354,6 +356,11 @@ service cloud.firestore {
         && (!('refundId' in data) || isValidId(data.refundId))
         && (!('refundStatus' in data) || data.refundStatus in ['NONE', 'REFUNDED', 'NOT_APPLICABLE'])
         && (!('cancellationRequestId' in data) || isValidId(data.cancellationRequestId))
+        && isOptionalTimestamp(data, 'neededByTime')
+        && (!('advanceApprovalStatus' in data) || data.advanceApprovalStatus in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'])
+        && (!('advanceApprovedBy' in data) || isValidId(data.advanceApprovedBy))
+        && isOptionalTimestamp(data, 'advanceApprovedAt')
+        && isOptionalString(data, 'advanceRejectionNote', 240)
         && isOptionalString(data, 'slotId', 128)
         && isOptionalTimestamp(data, 'slotStartTime')
         && isOptionalTimestamp(data, 'slotEndTime')
@@ -395,6 +402,7 @@ service cloud.firestore {
         && sameOptionalField(inc, ext, 'paymentId')
         && sameOptionalField(inc, ext, 'paymentMethod')
         && sameOptionalField(inc, ext, 'paymentStatus')
+        && sameOptionalField(inc, ext, 'neededByTime')
         && sameOptionalField(inc, ext, 'slotId')
         && sameOptionalField(inc, ext, 'slotStartTime')
         && sameOptionalField(inc, ext, 'slotEndTime')
@@ -550,7 +558,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['orderId', 'tokenNumber', 'mode', 'status', 'readyAt', 'expiresAt', 'updatedAt'])
         && isValidId(data.orderId)
         && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24
-        && data.mode in ['INSTANT', 'PRE_ORDER']
+        && data.mode in ['INSTANT', 'ADVANCE', 'PRE_ORDER']
         && data.status in ['READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED']
         && data.readyAt is timestamp
         && isOptionalTimestamp(data, 'expiresAt')
@@ -691,7 +699,10 @@ service cloud.firestore {
           'NOTIFICATION_TEMPLATE_UPDATED', 'NOTIFICATION_EVENT_EMITTED',
           'WALLET_RECHARGED', 'PAYMENT_RECORDED',
           'REFUND_PROCESSED', 'CANCELLATION_REQUESTED',
-          'CANCELLATION_APPROVED', 'CANCELLATION_REJECTED'
+          'CANCELLATION_APPROVED', 'CANCELLATION_REJECTED',
+          'SETTINGS_UPDATED', 'ORDER_ADMIN_OVERRIDE',
+          'EMERGENCY_BULK_CANCEL', 'ANNOUNCEMENT_PUBLISHED', 'ANNOUNCEMENT_UPDATED',
+          'ADVANCE_ORDER_APPROVED', 'ADVANCE_ORDER_REJECTED', 'QUEUE_STATUS_UPDATED'
         ]
         && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 64
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
@@ -728,21 +739,54 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'slotIntervalMinutes', 'walkInReservePercent',
           'readyExpiryMinutes', 'staffUndoSeconds',
-          'alertThreshold80', 'alertThreshold100',
-          'defaultSlotCapacity', 'shift1Windows', 'shift2Windows',
+          'alertThreshold80', 'alertThreshold100', 'manualActiveLimit',
+          'defaultSlotCapacity', 'defaultBatchTimeMinutes',
+          'defaultCancelCutoffMinutes', 'refundPercent',
+          'shift1Start', 'shift1End', 'shift2Start', 'shift2End',
+          'emergencyOrdersPaused', 'shift1Windows', 'shift2Windows',
           'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
-        && data.slotIntervalMinutes is int && data.slotIntervalMinutes == 10
-        && data.walkInReservePercent is int && data.walkInReservePercent == 20
-        && data.readyExpiryMinutes is int && data.readyExpiryMinutes == 20
-        && data.staffUndoSeconds is int && data.staffUndoSeconds == 30
+        && data.slotIntervalMinutes is int && data.slotIntervalMinutes in [5, 10, 15, 20, 30, 60]
+        && data.walkInReservePercent is int && data.walkInReservePercent >= 0 && data.walkInReservePercent <= 50
+        && data.readyExpiryMinutes is int && data.readyExpiryMinutes >= 5 && data.readyExpiryMinutes <= 120
+        && data.staffUndoSeconds is int && data.staffUndoSeconds >= 10 && data.staffUndoSeconds <= 120
         && (data.alertThreshold80 is float || data.alertThreshold80 is int)
         && (data.alertThreshold100 is float || data.alertThreshold100 is int)
+        && isOptionalInt(data, 'manualActiveLimit', 1, 5000)
         && isOptionalInt(data, 'defaultSlotCapacity', 1, 2000)
+        && isOptionalInt(data, 'defaultBatchTimeMinutes', 0, 120)
+        && isOptionalInt(data, 'defaultCancelCutoffMinutes', 0, 1440)
+        && isOptionalInt(data, 'refundPercent', 0, 100)
+        && (!('shift1Start' in data) || (data.shift1Start is string && data.shift1Start.size() == 5 && data.shift1Start.matches('^\\d{2}:\\d{2}$')))
+        && (!('shift1End' in data) || (data.shift1End is string && data.shift1End.size() == 5 && data.shift1End.matches('^\\d{2}:\\d{2}$')))
+        && (!('shift2Start' in data) || (data.shift2Start is string && data.shift2Start.size() == 5 && data.shift2Start.matches('^\\d{2}:\\d{2}$')))
+        && (!('shift2End' in data) || (data.shift2End is string && data.shift2End.size() == 5 && data.shift2End.matches('^\\d{2}:\\d{2}$')))
+        && isOptionalBool(data, 'emergencyOrdersPaused')
         && isValidWindowList(data, 'shift1Windows')
         && isValidWindowList(data, 'shift2Windows')
         && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'message', 'severity', 'targetRole', 'active',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'message', 'severity', 'targetRole', 'active',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 500
+        && data.severity in ['INFO', 'WARNING', 'EMERGENCY']
+        && data.targetRole in ['ALL', 'student', 'staff', 'collector']
+        && data.active is bool
+        && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 2 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -753,15 +797,16 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'idempotencyKey', 'mode', 'shift',
-          'slotId', 'items', 'totalAmount', 'status', 'orderId',
+          'slotId', 'neededByTime', 'items', 'totalAmount', 'status', 'orderId',
           'holdExpiresAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
         && isValidId(data.idempotencyKey)
-        && data.mode in ['INSTANT', 'PRE_ORDER']
+        && data.mode in ['INSTANT', 'ADVANCE', 'PRE_ORDER']
         && data.shift is int && (data.shift == 1 || data.shift == 2)
         && isOptionalString(data, 'slotId', 128)
+        && isOptionalTimestamp(data, 'neededByTime')
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
         && data.items[0] is map
         && data.items[0].keys().hasAll(['itemId', 'name', 'qty', 'unitPrice', 'prepType', 'batchSize', 'batchTimeMinutes', 'bufferMinutes'])
@@ -794,10 +839,37 @@ service cloud.firestore {
 
     function isValidQueueState(data) {
       return data.keys().hasAll(['id', 'activeOrderCount', 'totalPendingPrepMinutes', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'activeOrderCount', 'totalPendingPrepMinutes', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'activeOrderCount', 'totalPendingPrepMinutes',
+          'pendingQtyByItem', 'queueStatus', 'busyReason',
+          'manualActiveLimit', 'kitchenDelayMinutes', 'delayNote',
+          'statusUpdatedBy', 'updatedAt'
+        ])
         && isValidId(data.id)
         && data.activeOrderCount is int && data.activeOrderCount >= 0 && data.activeOrderCount <= 5000
         && data.totalPendingPrepMinutes is int && data.totalPendingPrepMinutes >= 0 && data.totalPendingPrepMinutes <= 20000
+        && (!('pendingQtyByItem' in data) || (data.pendingQtyByItem is map && data.pendingQtyByItem.size() <= 100))
+        && (!('queueStatus' in data) || data.queueStatus in ['ACCEPTING', 'BUSY'])
+        && isOptionalString(data, 'busyReason', 160)
+        && isOptionalInt(data, 'manualActiveLimit', 1, 5000)
+        && isOptionalInt(data, 'kitchenDelayMinutes', 0, 180)
+        && isOptionalString(data, 'delayNote', 160)
+        && (!('statusUpdatedBy' in data) || isValidId(data.statusUpdatedBy))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicMetrics(data) {
+      return data.keys().hasAll([
+          'id', 'totalOrders', 'readyOrdersCount', 'totalReadyMinutes', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'totalOrders', 'readyOrdersCount', 'totalReadyMinutes', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.totalOrders is int && data.totalOrders >= 0 && data.totalOrders <= 10000000
+        && data.readyOrdersCount is int && data.readyOrdersCount >= 0 && data.readyOrdersCount <= 10000000
+        && (data.totalReadyMinutes is int || data.totalReadyMinutes is float)
+        && data.totalReadyMinutes >= 0 && data.totalReadyMinutes <= 100000000
         && data.updatedAt is timestamp;
     }
 
@@ -857,7 +929,7 @@ service cloud.firestore {
         && data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 80
         && data.purpose in ['ORDER_PAYMENT', 'WALLET_RECHARGE']
         && data.method in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD', 'CASH', 'RAZORPAY_TEST']
-        && data.status in ['PAID', 'PENDING_COUNTER', 'REFUNDED', 'CANCELLED']
+        && data.status in ['PAID', 'PENDING_COUNTER', 'REFUNDED', 'CANCELLED', 'FAILED']
         && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 100000
         && (!('orderId' in data) || isValidId(data.orderId))
         && isOptionalString(data, 'tokenNumber', 24)
@@ -913,7 +985,7 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80
         && data.orderStatus in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY']
-        && data.orderMode in ['INSTANT', 'PRE_ORDER']
+        && data.orderMode in ['INSTANT', 'ADVANCE', 'PRE_ORDER']
         && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 100000
         && (!('paymentMethod' in data) || data.paymentMethod in ['CAMPUS_WALLET', 'UPI', 'COUNTER_HOLD', 'CASH', 'RAZORPAY_TEST'])
         && (!('paymentStatus' in data) || data.paymentStatus in ['PAID', 'HOLD_CONFIRMED'])
@@ -1156,8 +1228,8 @@ service cloud.firestore {
     // 4. MENU ITEMS (Never Auto-Hidden or Deleted; Staff Toggles Availability)
     // =========================================================================
     match /menu_items/{itemId} {
-      allow get: if isValidId(itemId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.availabilityStatus in ['AVAILABLE', 'UNAVAILABLE', 'LIMITED'];
+      allow get: if isValidId(itemId);
+      allow list: if resource.data.availabilityStatus in ['AVAILABLE', 'UNAVAILABLE', 'LIMITED'];
 
       allow create: if isAdmin()
         && isValidId(itemId)
@@ -1252,7 +1324,7 @@ service cloud.firestore {
         || isStaff()
         || (isStudent() && resource.data.userId == request.auth.uid);
 
-      // Student creates order inside atomic checkout transaction OR Staff enters walk-in counter order
+      // Student creates INSTANT or ADVANCE order inside atomic checkout transaction OR Staff enters walk-in counter order
       allow create: if isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().id == orderId
@@ -1265,14 +1337,15 @@ service cloud.firestore {
             && (!('orderChannel' in incoming()) || incoming().orderChannel == 'ONLINE')
             && (
               incoming().mode == 'INSTANT'
-              || (('slotId' in incoming())
-                && existsAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId))
-                && getAfter(/databases/$(database)/documents/time_slots/$(incoming().slotId)).data.status == 'OPEN')
+              || (incoming().mode == 'ADVANCE'
+                && ('neededByTime' in incoming())
+                && incoming().advanceApprovalStatus == 'PENDING_APPROVAL')
             ))
           ||
           (isStaff()
             && ('orderChannel' in incoming())
             && incoming().orderChannel == 'WALK_IN'
+            && incoming().mode == 'INSTANT'
             && incoming().status in ['PLACED', 'ACCEPTED', 'PREPARING']
             && (!('paymentMethod' in incoming()) || incoming().paymentMethod in ['CASH', 'UPI']))
         );
@@ -1286,11 +1359,16 @@ service cloud.firestore {
         && (
           // Tier 1A: Staff forward-only transition OR 30-second Undo
           (isStaff()
+            && (!(existing().mode == 'ADVANCE' && existing().advanceApprovalStatus == 'PENDING_APPROVAL'))
             && incoming().lastStatusChangedBy == request.auth.uid
             && sameOptionalField(incoming(), existing(), 'etaMinMinutes')
             && sameOptionalField(incoming(), existing(), 'etaMaxMinutes')
             && sameOptionalField(incoming(), existing(), 'delayMinutes')
             && sameOptionalField(incoming(), existing(), 'readyByTime')
+            && sameOptionalField(incoming(), existing(), 'advanceApprovalStatus')
+            && sameOptionalField(incoming(), existing(), 'advanceApprovedBy')
+            && sameOptionalField(incoming(), existing(), 'advanceApprovedAt')
+            && sameOptionalField(incoming(), existing(), 'advanceRejectionNote')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
               'pickedUpAt', 'expiresAt', 'previousStatus', 'undoDeadlineAt',
@@ -1314,6 +1392,36 @@ service cloud.firestore {
               'lastStatusChangedBy', 'updatedAt'
             ]))
           ||
+          // Tier 1C: Staff or Admin approve / reject Advance-only ("Needed by") order
+          ((isStaff() || isAdmin())
+            && existing().mode == 'ADVANCE'
+            && existing().status == 'PLACED'
+            && existing().advanceApprovalStatus == 'PENDING_APPROVAL'
+            && incoming().advanceApprovedBy == request.auth.uid
+            && incoming().advanceApprovedAt == request.time
+            && incoming().lastStatusChangedBy == request.auth.uid
+            && (
+              (incoming().advanceApprovalStatus == 'APPROVED'
+                && incoming().status == 'ACCEPTED'
+                && incoming().acceptedAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'acceptedAt', 'advanceApprovalStatus',
+                  'advanceApprovedBy', 'advanceApprovedAt',
+                  'previousStatus', 'undoDeadlineAt', 'lastStatusChangedBy', 'updatedAt'
+                ]))
+              ||
+              (incoming().advanceApprovalStatus == 'REJECTED'
+                && incoming().status == 'CANCELLED'
+                && incoming().cancelledBy == request.auth.uid
+                && incoming().cancelledAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'cancelledAt', 'cancelledBy', 'cancelReason',
+                  'advanceApprovalStatus', 'advanceApprovedBy', 'advanceApprovedAt',
+                  'advanceRejectionNote', 'refundId', 'refundStatus',
+                  'lastStatusChangedBy', 'updatedAt'
+                ]))
+            ))
+          ||
           // Tier 2: Student self-cancellation before PREPARING (PLACED or ACCEPTED -> CANCELLED)
           (isStudent()
             && existing().userId == request.auth.uid
@@ -1324,6 +1432,10 @@ service cloud.firestore {
             && sameOptionalField(incoming(), existing(), 'etaMaxMinutes')
             && sameOptionalField(incoming(), existing(), 'delayMinutes')
             && sameOptionalField(incoming(), existing(), 'readyByTime')
+            && sameOptionalField(incoming(), existing(), 'advanceApprovalStatus')
+            && sameOptionalField(incoming(), existing(), 'advanceApprovedBy')
+            && sameOptionalField(incoming(), existing(), 'advanceApprovedAt')
+            && sameOptionalField(incoming(), existing(), 'advanceRejectionNote')
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'cancelledAt', 'cancelReason', 'cancelledBy',
               'refundId', 'refundStatus', 'updatedAt'
@@ -1345,11 +1457,13 @@ service cloud.firestore {
               'status', 'expiredAt', 'updatedAt'
             ]))
           ||
-          // Tier 3: Admin emergency override & cancellation approval (cancel or expire only)
+          // Tier 3: Admin manual override (READY, CANCELLED, EXPIRED) & emergency bulk cancel
           (isAdmin()
-            && incoming().status in ['CANCELLED', 'EXPIRED']
+            && incoming().status in ['READY', 'CANCELLED', 'EXPIRED']
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'cancelledAt', 'cancelReason', 'cancelledBy',
+              'status', 'readyAt', 'expiresAt', 'lastStatusChangedBy',
+              'cancelledAt', 'cancelReason', 'cancelledBy',
+              'advanceApprovalStatus', 'advanceApprovedBy', 'advanceApprovedAt', 'advanceRejectionNote',
               'expiredAt', 'refundId', 'refundStatus', 'cancellationRequestId', 'updatedAt'
             ]))
         );
@@ -1583,8 +1697,8 @@ service cloud.firestore {
     }
 
     match /daily_eco_summaries/{dateId} {
-      allow get: if isValidId(dateId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.date is string;
+      allow get: if isValidId(dateId);
+      allow list: if resource.data.date is string;
 
       allow create, update: if (isStaff() || isCollector() || isAdmin())
         && isValidId(dateId)
@@ -1726,18 +1840,46 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 13. LIVE QUEUE STATE (Non-PII Instant ETA Queue Counter)
+    // 13. LIVE QUEUE STATE (FCFS Queue, Per-Item Pending Qty & Manual Controls)
     // =========================================================================
     match /queue_state/{docId} {
-      allow get: if isValidId(docId) && isSignedIn();
+      allow get: if isValidId(docId) && (docId == 'live' || isSignedIn());
       allow list: if false;
 
-      allow create, update: if isSignedIn()
+      allow create: if isSignedIn()
         && isActiveUser()
         && isValidId(docId)
         && isValidQueueState(incoming())
         && incoming().id == docId
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaff()
+          || isAdmin()
+          || (
+            (!('queueStatus' in incoming()) || incoming().queueStatus == 'ACCEPTING')
+            && (!('kitchenDelayMinutes' in incoming()) || incoming().kitchenDelayMinutes == 0)
+            && !('delayNote' in incoming())
+          )
+        );
+
+      allow update: if isSignedIn()
+        && isActiveUser()
+        && isValidId(docId)
+        && isValidQueueState(incoming())
+        && incoming().id == docId
+        && incoming().updatedAt == request.time
+        && (
+          isStaff()
+          || isAdmin()
+          || (
+            sameOptionalField(incoming(), existing(), 'queueStatus')
+            && sameOptionalField(incoming(), existing(), 'busyReason')
+            && sameOptionalField(incoming(), existing(), 'manualActiveLimit')
+            && sameOptionalField(incoming(), existing(), 'kitchenDelayMinutes')
+            && sameOptionalField(incoming(), existing(), 'delayNote')
+            && sameOptionalField(incoming(), existing(), 'statusUpdatedBy')
+          )
+        );
 
       allow delete: if false;
     }
@@ -1757,6 +1899,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
+          || (isStaff()
+            && incoming().balance > 0
+            && incoming().balance == incoming().totalRefunded
+            && incoming().totalRecharged == 0
+            && incoming().totalSpent == 0
+            && ('lastRefundId' in incoming())
+            && existsAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId))
+            && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.userId == userId
+            && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.refundMethod == 'CAMPUS_WALLET'
+            && getAfter(/databases/$(database)/documents/refunds/$(incoming().lastRefundId)).data.amount == incoming().balance)
           || (isStudent() && isOwner(userId) && (
             (incoming().balance == 0
               && incoming().totalRecharged == 0
@@ -1981,6 +2133,85 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'adminNote', 'updatedAt'
         ]);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 17. LIVE CAMPUS ANNOUNCEMENTS (Admin Published Notices)
+    // =========================================================================
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isSignedIn() && (
+        isAdmin()
+        || (existing().active == true
+          && (existing().targetRole == 'ALL'
+            || (userExists(request.auth.uid) && existing().targetRole == getUserData(request.auth.uid).role)))
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin()
+        || (resource.data.active == true
+          && (resource.data.targetRole == 'ALL'
+            || (userExists(request.auth.uid) && resource.data.targetRole == getUserData(request.auth.uid).role)))
+      );
+
+      allow create: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().id == announcementId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // 18. PUBLIC METRICS (Zero-PII Landing Page Counters)
+    // =========================================================================
+    match /public_metrics/{metricId} {
+      allow get: if isValidId(metricId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isActiveUser()
+        && isValidId(metricId)
+        && metricId == 'canteen'
+        && isValidPublicMetrics(incoming())
+        && incoming().id == metricId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isStaff()
+          || (isStudent()
+            && incoming().totalOrders == 1
+            && incoming().readyOrdersCount == 0
+            && incoming().totalReadyMinutes == 0)
+        );
+
+      allow update: if isSignedIn()
+        && isActiveUser()
+        && isValidId(metricId)
+        && metricId == 'canteen'
+        && isValidPublicMetrics(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isStaff()
+          || (isStudent()
+            && incoming().totalOrders == existing().totalOrders + 1
+            && incoming().readyOrdersCount == existing().readyOrdersCount
+            && incoming().totalReadyMinutes == existing().totalReadyMinutes)
+        );
 
       allow delete: if false;
     }

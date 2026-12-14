@@ -16,27 +16,24 @@ import {
 import type { User as FirebaseUser } from 'firebase/auth';
 import { db } from '@/lib/firebase/client';
 import { handleFirestoreError, OperationType } from '@/lib/firebase/errors';
-import {
-  calculateCartInstantEta,
-  calculateOrderKitchenStartTimeMs,
-} from '@/lib/domain/scheduling';
-import {
-  calculateSlotAllocation,
-  getCapacityAlertLevel,
-  parseSlotDateTimeMs,
-  type CampusShiftNum,
-  type MaterializedSlot,
-} from '@/lib/domain/slots';
+import { calculateCartQueueEta } from '@/lib/domain/scheduling';
+import type { CampusShiftNum } from '@/lib/domain/slots';
 import { roundCurrency } from '@/lib/domain/cancellation';
 import { emitNotificationEvent } from '@/lib/firebase/notificationService';
+import {
+  buildQueueCounterMutation,
+  normalizeQueueStateDoc,
+  resolveEffectiveQueueState,
+} from '@/lib/firebase/queueHelpers';
 import type {
+  CanteenSettingsDoc,
   OrderDoc,
   OrderItemSnapshot,
   OrderMode,
   PaymentHoldDoc,
   PaymentMethod,
+  PublicMetricsDoc,
   QueueStateDoc,
-  TimeSlotDoc,
   WalletDoc,
 } from '@/types/firestore';
 
@@ -60,16 +57,11 @@ export function subscribeQueueState(
   return onSnapshot(
     ref,
     (snap) => {
-      if (snap.exists()) {
-        onData(snap.data() as QueueStateDoc);
-      } else {
-        onData({
-          id: 'live',
-          activeOrderCount: 0,
-          totalPendingPrepMinutes: 0,
-          updatedAt: Timestamp.now(),
-        });
-      }
+      onData(
+        normalizeQueueStateDoc(
+          snap.exists() ? (snap.data() as QueueStateDoc) : null
+        )
+      );
     },
     (err) => {
       if (onError) {
@@ -142,8 +134,8 @@ export function subscribeStudentPaymentHolds(
 export async function createPaymentHoldTransaction(params: {
   uid: string;
   shift: CampusShiftNum;
-  mode: OrderMode;
-  slot?: MaterializedSlot | null;
+  mode: 'INSTANT' | 'ADVANCE';
+  neededByMs?: number | null;
   items: OrderItemSnapshot[];
   totalAmount: number;
   idempotencyKey: string;
@@ -152,22 +144,45 @@ export async function createPaymentHoldTransaction(params: {
   alreadyCompletedOrderId?: string;
   holdExpiresAtMs?: number;
 }> {
-  const { uid, shift, mode, slot, items, totalAmount, idempotencyKey } = params;
+  const { uid, shift, mode, neededByMs, items, totalAmount, idempotencyKey } =
+    params;
 
   if (items.length === 0 || items.length > 20) {
     throw new Error('Order must include between 1 and 20 items.');
   }
-  if (mode === 'PRE_ORDER' && !slot) {
-    throw new Error('Select a 10-minute pickup slot for pre-order.');
+
+  if (mode === 'ADVANCE') {
+    if (!neededByMs || !Number.isFinite(neededByMs)) {
+      throw new Error(
+        'Select a "Needed by" pickup date & time for advance-only items.'
+      );
+    }
+    if (neededByMs < Date.now() + 5 * 60_000) {
+      throw new Error(
+        '"Needed by" time must be at least 5 minutes from now.'
+      );
+    }
+    if (neededByMs > Date.now() + 7 * 86_400_000) {
+      throw new Error(
+        '"Needed by" time cannot be more than 7 days in the future.'
+      );
+    }
   }
 
   const idemRef = doc(db, 'idempotency_keys', idempotencyKey);
+  const queueRef = doc(db, 'queue_state', 'live');
+  const settingsRef = doc(db, 'canteen_settings', 'default');
   const newHoldId = createRandomId('hold');
   const newHoldRef = doc(db, 'payment_holds', newHoldId);
 
   try {
     return await runTransaction(db, async (tx) => {
-      const idemSnap = await tx.get(idemRef);
+      const [idemSnap, queueSnap, settingsSnap] = await Promise.all([
+        tx.get(idemRef),
+        tx.get(queueRef),
+        tx.get(settingsRef),
+      ]);
+
       const existingHoldId = idemSnap.exists()
         ? (idemSnap.data() as { holdId?: string; orderId?: string; status?: string })
             .holdId
@@ -177,7 +192,6 @@ export async function createPaymentHoldTransaction(params: {
         const idemData = idemSnap.data() as {
           status?: string;
           orderId?: string;
-          holdId?: string;
         };
         if (idemData.status === 'COMPLETED' && idemData.orderId) {
           return { alreadyCompletedOrderId: idemData.orderId };
@@ -187,10 +201,6 @@ export async function createPaymentHoldTransaction(params: {
       const existingHoldSnap = existingHoldId
         ? await tx.get(doc(db, 'payment_holds', existingHoldId))
         : null;
-
-      const slotRef =
-        mode === 'PRE_ORDER' && slot ? doc(db, 'time_slots', slot.id) : null;
-      const slotSnap = slotRef ? await tx.get(slotRef) : null;
 
       if (existingHoldSnap && existingHoldSnap.exists()) {
         const holdData = existingHoldSnap.data() as PaymentHoldDoc;
@@ -205,55 +215,26 @@ export async function createPaymentHoldTransaction(params: {
         }
       }
 
-      if (mode === 'PRE_ORDER' && slot && slotRef && slotSnap) {
-        if (slotSnap.exists()) {
-          const currentSlot = slotSnap.data() as TimeSlotDoc;
-          if (currentSlot.status !== 'OPEN') {
-            throw new Error(
-              `Slot ${currentSlot.startTime}–${currentSlot.endTime} was closed manually by Kitchen Staff.`
-            );
-          }
-          const nextBooked = currentSlot.bookedCount + 1;
-          const nextAlert = getCapacityAlertLevel(
-            nextBooked,
-            currentSlot.onlineCapacity
-          );
-          tx.update(slotRef, {
-            bookedCount: nextBooked,
-            alertLevel: nextAlert,
-            updatedAt: serverTimestamp(),
-            updatedBy: uid,
-          });
-        } else {
-          if (slot.status !== 'OPEN') {
-            throw new Error(
-              `Slot ${slot.startTime}–${slot.endTime} is closed.`
-            );
-          }
-          const allocation = calculateSlotAllocation(slot.totalCapacity);
-          tx.set(slotRef, {
-            id: slot.id,
-            date: slot.date,
-            startTime: slot.startTime,
-            endTime: slot.endTime,
-            startTimestamp: Timestamp.fromMillis(
-              parseSlotDateTimeMs(slot.date, slot.startTime)
-            ),
-            endTimestamp: Timestamp.fromMillis(
-              parseSlotDateTimeMs(slot.date, slot.endTime)
-            ),
-            shift: slot.shift,
-            totalCapacity: allocation.totalCapacity,
-            walkInReserveCount: allocation.walkInReserveCount,
-            onlineCapacity: allocation.onlineCapacity,
-            bookedCount: 1,
-            walkInCount: 0,
-            status: 'OPEN',
-            alertLevel: getCapacityAlertLevel(1, allocation.onlineCapacity),
-            updatedAt: serverTimestamp(),
-            updatedBy: uid,
-          });
-        }
+      const settingsData = settingsSnap.exists()
+        ? (settingsSnap.data() as CanteenSettingsDoc)
+        : null;
+      if (settingsData?.emergencyOrdersPaused) {
+        throw new Error(
+          'Ordering is temporarily paused by Canteen Admin. Please check announcements.'
+        );
+      }
+
+      const queueData = queueSnap.exists()
+        ? (queueSnap.data() as QueueStateDoc)
+        : null;
+      const resolvedQueue = resolveEffectiveQueueState(queueData);
+      if (resolvedQueue.queueStatus === 'BUSY') {
+        const reasonSuffix = resolvedQueue.busyReason
+          ? ` (${resolvedQueue.busyReason})`
+          : '';
+        throw new Error(
+          `Kitchen is temporarily marked Busy by Staff${reasonSuffix}. Ordering will resume once Staff switches back to Accepting Orders.`
+        );
       }
 
       const holdExpiresAtMs = Date.now() + PAYMENT_HOLD_MINUTES * 60_000;
@@ -270,8 +251,8 @@ export async function createPaymentHoldTransaction(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      if (mode === 'PRE_ORDER' && slot) {
-        holdPayload.slotId = slot.id;
+      if (mode === 'ADVANCE' && neededByMs) {
+        holdPayload.neededByTime = Timestamp.fromMillis(neededByMs);
       }
 
       tx.set(newHoldRef, holdPayload);
@@ -298,11 +279,10 @@ export async function createPaymentHoldTransaction(params: {
 }
 
 export async function releasePaymentHoldTransaction(params: {
-  uid: string;
   holdId: string;
   reasonStatus?: 'RELEASED' | 'EXPIRED';
 }): Promise<void> {
-  const { uid, holdId, reasonStatus = 'RELEASED' } = params;
+  const { holdId, reasonStatus = 'RELEASED' } = params;
   const holdRef = doc(db, 'payment_holds', holdId);
 
   try {
@@ -312,29 +292,10 @@ export async function releasePaymentHoldTransaction(params: {
       const hold = holdSnap.data() as PaymentHoldDoc;
       if (hold.status !== 'HELD') return;
 
-      const slotRef =
-        hold.mode === 'PRE_ORDER' && hold.slotId
-          ? doc(db, 'time_slots', hold.slotId)
-          : null;
-      const slotSnap = slotRef ? await tx.get(slotRef) : null;
-
       tx.update(holdRef, {
         status: reasonStatus,
         updatedAt: serverTimestamp(),
       });
-
-      if (slotRef && slotSnap && slotSnap.exists()) {
-        const slot = slotSnap.data() as TimeSlotDoc;
-        if (slot.bookedCount > 0) {
-          const nextBooked = slot.bookedCount - 1;
-          tx.update(slotRef, {
-            bookedCount: nextBooked,
-            alertLevel: getCapacityAlertLevel(nextBooked, slot.onlineCapacity),
-            updatedAt: serverTimestamp(),
-            updatedBy: uid,
-          });
-        }
-      }
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `payment_holds/${holdId}`);
@@ -345,7 +306,6 @@ async function requestSignedOrderCredentials(params: {
   firebaseUser: FirebaseUser;
   idempotencyKey: string;
   mode: OrderMode;
-  slotId?: string;
 }): Promise<{ orderId: string; tokenNumber: string; qrToken: string }> {
   const idToken = await params.firebaseUser.getIdToken();
   const res = await fetch('/api/orders/sign-qr', {
@@ -357,7 +317,6 @@ async function requestSignedOrderCredentials(params: {
     body: JSON.stringify({
       idempotencyKey: params.idempotencyKey,
       mode: params.mode,
-      slotId: params.slotId,
     }),
   });
 
@@ -379,8 +338,8 @@ export async function confirmOrderWithHoldTransaction(params: {
   shift: CampusShiftNum;
   holdId: string;
   idempotencyKey: string;
-  mode: OrderMode;
-  slotId?: string;
+  mode: 'INSTANT' | 'ADVANCE';
+  neededByMs?: number | null;
   paymentMethod: PaymentMethod;
   gatewayOrderId?: string;
   gatewayPaymentId?: string;
@@ -392,26 +351,23 @@ export async function confirmOrderWithHoldTransaction(params: {
     holdId,
     idempotencyKey,
     mode,
-    slotId,
+    neededByMs,
     paymentMethod,
     gatewayOrderId,
     gatewayPaymentId,
   } = params;
 
-  if (mode === 'PRE_ORDER' && !slotId) {
-    throw new Error('Selected slot ID is required to confirm pre-order.');
-  }
-
   const holdRef = doc(db, 'payment_holds', holdId);
   const idemRef = doc(db, 'idempotency_keys', idempotencyKey);
   const queueRef = doc(db, 'queue_state', 'live');
+  const settingsRef = doc(db, 'canteen_settings', 'default');
   const walletRef = doc(db, 'wallets', firebaseUser.uid);
+  const metricsRef = doc(db, 'public_metrics', 'canteen');
 
   const preSigned = await requestSignedOrderCredentials({
     firebaseUser,
     idempotencyKey,
     mode,
-    slotId,
   });
 
   const orderRef = doc(db, 'orders', preSigned.orderId);
@@ -446,7 +402,16 @@ export async function confirmOrderWithHoldTransaction(params: {
         }
       }
 
-      const holdSnap = await tx.get(holdRef);
+      const [holdSnap, queueSnap, settingsSnap, walletSnap, metricsSnap] = await Promise.all([
+        tx.get(holdRef),
+        tx.get(queueRef),
+        tx.get(settingsRef),
+        paymentMethod === 'CAMPUS_WALLET'
+          ? tx.get(walletRef)
+          : Promise.resolve(null),
+        tx.get(metricsRef),
+      ]);
+
       if (!holdSnap.exists()) {
         throw new Error('Payment hold not found. Please start checkout again.');
       }
@@ -464,22 +429,31 @@ export async function confirmOrderWithHoldTransaction(params: {
       if (hold.holdExpiresAt.toMillis() <= Date.now()) {
         throw new Error('Your 15-minute payment hold expired. Release & reserve again.');
       }
-      if (hold.mode !== mode || (mode === 'PRE_ORDER' && hold.slotId !== slotId)) {
-        throw new Error('Checkout mode or slot changed since the hold was created. Release hold and try again.');
+      if (hold.mode !== mode) {
+        throw new Error(
+          'Checkout order mode changed since the hold was created. Release hold and try again.'
+        );
       }
 
-      const slotRef =
-        hold.mode === 'PRE_ORDER' && hold.slotId
-          ? doc(db, 'time_slots', hold.slotId)
-          : null;
+      const settingsData = settingsSnap.exists()
+        ? (settingsSnap.data() as CanteenSettingsDoc)
+        : null;
+      if (settingsData?.emergencyOrdersPaused) {
+        throw new Error('Ordering is currently paused by Canteen Admin.');
+      }
 
-      const [slotSnap, queueSnap, walletSnap] = await Promise.all([
-        slotRef ? tx.get(slotRef) : Promise.resolve(null),
-        hold.mode === 'INSTANT' ? tx.get(queueRef) : Promise.resolve(null),
-        paymentMethod === 'CAMPUS_WALLET'
-          ? tx.get(walletRef)
-          : Promise.resolve(null),
-      ]);
+      const existingQueue = queueSnap.exists()
+        ? (queueSnap.data() as QueueStateDoc)
+        : null;
+      const resolvedQueue = resolveEffectiveQueueState(existingQueue);
+      if (resolvedQueue.queueStatus === 'BUSY') {
+        const reasonSuffix = resolvedQueue.busyReason
+          ? ` (${resolvedQueue.busyReason})`
+          : '';
+        throw new Error(
+          `Kitchen is marked Busy by Staff${reasonSuffix}. Release hold or wait until Staff switches back to Accepting Orders.`
+        );
+      }
 
       const orderAmount = roundCurrency(hold.totalAmount);
 
@@ -561,55 +535,60 @@ export async function confirmOrderWithHoldTransaction(params: {
 
       let etaSummary = 'Instant Queue';
 
-      if (hold.mode === 'PRE_ORDER') {
-        if (!slotSnap || !slotSnap.exists()) {
-          throw new Error('Selected pickup slot is unavailable.');
+      if (hold.mode === 'ADVANCE') {
+        const targetTs =
+          hold.neededByTime ??
+          (neededByMs ? Timestamp.fromMillis(neededByMs) : null);
+        if (!targetTs) {
+          throw new Error('Missing "Needed by" timestamp for advance order.');
         }
-        const liveSlot = slotSnap.data() as TimeSlotDoc;
-        if (liveSlot.status !== 'OPEN') {
-          throw new Error(
-            `Slot ${liveSlot.startTime}–${liveSlot.endTime} was closed manually by Kitchen Staff.`
-          );
-        }
-
-        const slotStartMs = parseSlotDateTimeMs(liveSlot.date, liveSlot.startTime);
-        const slotEndMs = parseSlotDateTimeMs(liveSlot.date, liveSlot.endTime);
-        const kitchenStartMs = calculateOrderKitchenStartTimeMs(
-          slotStartMs,
-          hold.items
-        );
-
-        orderPayload.slotId = liveSlot.id;
-        orderPayload.slotStartTime = Timestamp.fromMillis(slotStartMs);
-        orderPayload.slotEndTime = Timestamp.fromMillis(slotEndMs);
-        orderPayload.kitchenStartTime = Timestamp.fromMillis(kitchenStartMs);
-        orderPayload.readyByTime = Timestamp.fromMillis(slotStartMs);
-        etaSummary = `Slot ${liveSlot.startTime}–${liveSlot.endTime}`;
+        orderPayload.neededByTime = targetTs;
+        orderPayload.advanceApprovalStatus = 'PENDING_APPROVAL';
+        orderPayload.readyByTime = targetTs;
+        const neededLabel = targetTs.toDate().toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        etaSummary = `Needed by ${neededLabel} (Awaiting Approval)`;
       } else {
-        const currentQueue = queueSnap?.exists()
-          ? (queueSnap.data() as QueueStateDoc)
-          : { activeOrderCount: 0, totalPendingPrepMinutes: 0 };
-        const queueWaitMinutes = Math.min(
-          60,
-          Math.round(currentQueue.activeOrderCount * 3)
+        const eta = calculateCartQueueEta(
+          resolvedQueue.pendingQtyByItem,
+          hold.items,
+          {
+            kitchenDelayMinutes: resolvedQueue.kitchenDelayMinutes,
+            queueStatus: resolvedQueue.queueStatus,
+            busyReason: resolvedQueue.busyReason,
+            delayNote: resolvedQueue.delayNote,
+          }
         );
-        const eta = calculateCartInstantEta(queueWaitMinutes, hold.items);
         orderPayload.etaMinMinutes = eta.minMinutes;
         orderPayload.etaMaxMinutes = eta.maxMinutes;
+        if (resolvedQueue.kitchenDelayMinutes > 0) {
+          orderPayload.delayMinutes = resolvedQueue.kitchenDelayMinutes;
+        }
         orderPayload.readyByTime = Timestamp.fromMillis(
-          Date.now() + eta.maxMinutes * 60_000
+          Date.now() + eta.midpointMinutes * 60_000
         );
-        etaSummary = `ETA ${eta.minMinutes}–${eta.maxMinutes} min`;
+        etaSummary =
+          eta.kind === 'INSTANT'
+            ? eta.delayMinutes > 0
+              ? `Instant (+${eta.delayMinutes}m delay · by ${eta.expectedClockText})`
+              : 'Instant pickup'
+            : `ETA ${eta.minMinutes}–${eta.maxMinutes} min (by ${eta.expectedClockText})`;
 
-        tx.set(queueRef, {
-          id: 'live',
-          activeOrderCount: Math.min(5000, currentQueue.activeOrderCount + 1),
-          totalPendingPrepMinutes: Math.min(
-            20000,
-            currentQueue.totalPendingPrepMinutes + eta.ownPrepMinutes
-          ),
-          updatedAt: serverTimestamp(),
+        const queueMutation = buildQueueCounterMutation({
+          current: existingQueue,
+          deltaActiveOrders: 1,
+          deltaPrepMinutes: eta.ownPrepMinutes,
+          deltaItems: { items: hold.items, direction: 1 },
         });
+        if (queueMutation.mode === 'create') {
+          tx.set(queueRef, queueMutation.payload);
+        } else {
+          tx.update(queueRef, queueMutation.payload);
+        }
       }
 
       placedNotifMeta = {
@@ -644,6 +623,24 @@ export async function confirmOrderWithHoldTransaction(params: {
         createdAt: serverTimestamp(),
       });
 
+      const currentMetrics = metricsSnap.exists()
+        ? (metricsSnap.data() as PublicMetricsDoc)
+        : null;
+      if (currentMetrics) {
+        tx.update(metricsRef, {
+          totalOrders: (currentMetrics.totalOrders ?? 0) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(metricsRef, {
+          id: 'canteen',
+          totalOrders: 1,
+          readyOrdersCount: 0,
+          totalReadyMinutes: 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       return { orderId: preSigned.orderId, deduplicated: false };
     });
 
@@ -664,7 +661,10 @@ export async function confirmOrderWithHoldTransaction(params: {
         deterministicEventId: `evt-placed-${preSigned.orderId}`,
         variables: {
           tokenNumber: preSigned.tokenNumber,
-          mode: meta.mode === 'PRE_ORDER' ? 'Pre-Order' : 'Instant',
+          mode:
+            meta.mode === 'ADVANCE'
+              ? 'Advance (Approval Pending)'
+              : 'Instant',
           totalAmount: meta.totalAmount,
           etaText: meta.etaText,
         },

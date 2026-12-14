@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { toast } from 'sonner';
+import { LiveEtaBadge } from '@/components/student/LiveEtaBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -223,10 +224,12 @@ export function StudentOrdersTracker({
     }
   }, [orders, nowMs, uid, studentName]);
 
-  // Emit 10-minute pre-order pickup reminder once per order when slot approaches
+  // Emit 10-minute pickup reminder once per order when Advance Needed-by or legacy slot approaches
   useEffect(() => {
     for (const ord of orders) {
-      if (ord.mode !== 'PRE_ORDER' || !ord.slotStartTime) continue;
+      const targetTs = ord.neededByTime ?? ord.slotStartTime;
+      if ((ord.mode !== 'ADVANCE' && ord.mode !== 'PRE_ORDER') || !targetTs) continue;
+      if (ord.mode === 'ADVANCE' && ord.advanceApprovalStatus !== 'APPROVED') continue;
       if (
         ord.status !== 'PLACED' &&
         ord.status !== 'ACCEPTED' &&
@@ -234,13 +237,13 @@ export function StudentOrdersTracker({
       ) {
         continue;
       }
-      const startMs = ord.slotStartTime.toMillis();
+      const startMs = targetTs.toMillis();
       const diffMs = startMs - nowMs;
       if (diffMs > 0 && diffMs <= 10.5 * 60_000 && !reminderSentRef.current.has(ord.id)) {
         reminderSentRef.current.add(ord.id);
-        const slotWindow = ord.slotEndTime
-          ? `${formatTs(ord.slotStartTime)}–${formatTs(ord.slotEndTime)}`
-          : formatTs(ord.slotStartTime);
+        const targetClock = ord.slotEndTime
+          ? `${formatTs(targetTs)}–${formatTs(ord.slotEndTime)}`
+          : formatTs(targetTs);
         void emitNotificationEvent({
           eventType: 'PICKUP_REMINDER_10M',
           actorUid: uid,
@@ -254,12 +257,12 @@ export function StudentOrdersTracker({
           dedupeKey: `rem10-${ord.id}`,
           variables: {
             tokenNumber: ord.tokenNumber,
-            slotTime: slotWindow,
+            slotTime: targetClock,
           },
         }).then((res) => {
           if (!res.skippedByUserPreference) {
             toast.info(`10-Min Pickup Reminder · ${ord.tokenNumber}`, {
-              description: `Slot ${slotWindow} starts in ~${Math.max(1, Math.round(diffMs / 60_000))} min.`,
+              description: `Scheduled pickup (${targetClock}) is in ~${Math.max(1, Math.round(diffMs / 60_000))} min.`,
             });
           }
         });
@@ -324,7 +327,7 @@ export function StudentOrdersTracker({
           description:
             res.refundedAmount > 0
               ? `₹${res.refundedAmount} refunded instantly to your Campus Wallet.`
-              : 'Slot released and counter hold cancelled.',
+              : 'Queue position released and counter hold cancelled.',
         });
       } else if (modalEval.requiresAdminApproval) {
         await studentRequestOrderCancellation({
@@ -335,7 +338,7 @@ export function StudentOrdersTracker({
         });
         toast.info('Cancellation request submitted for Admin approval.', {
           description:
-            'Once approved, your slot is released and any paid amount refunds to Campus Wallet.',
+            'Once approved, your order is cancelled and any paid amount refunds to Campus Wallet.',
         });
       }
       setCancelModalOrder(null);
@@ -404,7 +407,7 @@ export function StudentOrdersTracker({
             No orders placed yet
           </h2>
           <p className="mt-2 text-sm text-[var(--mealo-muted)]">
-            Place an Instant or 10-minute Pre-Order meal from the canteen menu to receive your live QR token.
+            Place an Instant FCFS Queue or Advance &ldquo;Needed by&rdquo; order from the canteen menu to receive your live QR token.
           </p>
           <Button asChild className="mt-5">
             <Link href="/student/menu">Browse Campus Menu</Link>
@@ -423,18 +426,40 @@ export function StudentOrdersTracker({
                         {activeOrder.status}
                       </Badge>
                       <Badge variant="neutral">
-                        {activeOrder.mode === 'PRE_ORDER' ? (
+                        {activeOrder.mode === 'ADVANCE' ? (
                           <>
                             <Clock className="h-3 w-3 text-[#2F9E44]" />
-                            <span>Pre-Order Slot</span>
+                            <span>Advance Order</span>
+                          </>
+                        ) : activeOrder.mode === 'PRE_ORDER' ? (
+                          <>
+                            <Clock className="h-3 w-3 text-[#2F9E44]" />
+                            <span>Pre-Order (Legacy)</span>
                           </>
                         ) : (
                           <>
                             <Flame className="h-3 w-3 text-[#FF8A3D]" />
-                            <span>Instant Order</span>
+                            <span>Instant FCFS</span>
                           </>
                         )}
                       </Badge>
+                      {activeOrder.mode === 'ADVANCE' && activeOrder.advanceApprovalStatus && (
+                        <Badge
+                          variant={
+                            activeOrder.advanceApprovalStatus === 'APPROVED'
+                              ? 'success'
+                              : activeOrder.advanceApprovalStatus === 'REJECTED'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                        >
+                          {activeOrder.advanceApprovalStatus === 'PENDING_APPROVAL'
+                            ? 'Awaiting Staff/Admin Approval'
+                            : activeOrder.advanceApprovalStatus === 'APPROVED'
+                              ? 'Advance Approved'
+                              : 'Advance Rejected'}
+                        </Badge>
+                      )}
                       {activeOrder.paymentStatus && (
                         <Badge variant="success">
                           {activeOrder.paymentMethod
@@ -632,14 +657,44 @@ export function StudentOrdersTracker({
                   </div>
                 )}
 
-                {/* Timing & Kitchen Start Info */}
+                {/* Timing & Kitchen Queue Info */}
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {activeOrder.mode === 'PRE_ORDER' ? (
+                  {activeOrder.mode === 'ADVANCE' ? (
                     <>
                       <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44]">
                           <Clock className="h-4 w-4" />
-                          <span>Pickup Slot Window</span>
+                          <span>Needed By</span>
+                        </div>
+                        <p className="mt-1 font-heading text-lg font-bold tabular-nums">
+                          {formatFullTs(activeOrder.neededByTime)}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#FF8A3D]">
+                          <ChefHat className="h-4 w-4" />
+                          <span>Approval Status</span>
+                        </div>
+                        <p className="mt-1 font-heading text-lg font-bold">
+                          {activeOrder.advanceApprovalStatus === 'APPROVED'
+                            ? 'Approved for Kitchen Queue'
+                            : activeOrder.advanceApprovalStatus === 'REJECTED'
+                              ? 'Rejected'
+                              : 'Pending Staff / Admin Review'}
+                        </p>
+                        {activeOrder.advanceRejectionNote && (
+                          <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#F87171]">
+                            Note: {activeOrder.advanceRejectionNote}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  ) : activeOrder.mode === 'PRE_ORDER' ? (
+                    <>
+                      <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44]">
+                          <Clock className="h-4 w-4" />
+                          <span>Pickup Window (Historical)</span>
                         </div>
                         <p className="mt-1 font-heading text-lg font-bold tabular-nums">
                           {formatTs(activeOrder.slotStartTime)} –{' '}
@@ -658,24 +713,49 @@ export function StudentOrdersTracker({
                     </>
                   ) : (
                     <>
-                      <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#FF8A3D]">
-                          <Sparkles className="h-4 w-4" />
-                          <span>Estimated Ready Range</span>
+                      <div className="rounded-2xl border border-[#2F9E44]/25 bg-[#DCFCE7]/35 p-4 dark:bg-[#22C55E]/10 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#15803D] dark:text-[#86EFAC]">
+                            Saved Order ETA
+                          </span>
+                          {(activeOrder.delayMinutes ?? 0) > 0 && (
+                            <Badge variant="danger">
+                              +{activeOrder.delayMinutes}m Delayed by Staff
+                            </Badge>
+                          )}
                         </div>
-                        <p className="mt-1 font-heading text-lg font-bold tabular-nums">
-                          {activeOrder.etaMinMinutes ?? 5}–
-                          {activeOrder.etaMaxMinutes ?? 10} minutes
+                        <LiveEtaBadge
+                          size="md"
+                          label={
+                            activeOrder.items.every((i) => i.prepType === 'A') &&
+                            !(activeOrder.delayMinutes ?? 0)
+                              ? 'Instant'
+                              : `${activeOrder.etaMinMinutes ?? 5}–${
+                                  activeOrder.etaMaxMinutes ?? 10
+                                } min${
+                                  activeOrder.readyByTime
+                                    ? ` · by ${formatTs(activeOrder.readyByTime)}`
+                                    : ''
+                                }`
+                          }
+                        />
+                        <p className="text-[11px] text-[var(--mealo-muted)]">
+                          ETA is only an estimate; only kitchen staff can mark an order Ready.
                         </p>
                       </div>
                       <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44]">
                           <PackageCheck className="h-4 w-4" />
-                          <span>Counter Mode</span>
+                          <span>Queue Mode</span>
                         </div>
                         <p className="mt-1 font-heading text-lg font-bold">
-                          Instant Pickup Queue
+                          Instant FCFS Batch Queue
                         </p>
+                        {(activeOrder.delayMinutes ?? 0) > 0 && (
+                          <p className="mt-1 text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
+                            Kitchen updated your pickup time by +{activeOrder.delayMinutes} minutes.
+                          </p>
+                        )}
                       </div>
                     </>
                   )}
@@ -717,15 +797,22 @@ export function StudentOrdersTracker({
                           <div className="flex items-center gap-2 tabular-nums">
                             <span className="text-[var(--mealo-muted)]">
                               {activeOrder.mode === 'INSTANT'
-                                ? `2-min grace`
-                                : `Start ${formatClockMs(
-                                    d.itemKitchenStartMs
-                                  )} − ${d.itemCancelBufferMinutes}m buffer`}
+                                ? '2-min grace (before Preparing)'
+                                : activeOrder.mode === 'ADVANCE'
+                                  ? 'Until Staff taps Preparing'
+                                  : `Start ${formatClockMs(
+                                      d.itemKitchenStartMs
+                                    )} − ${d.itemCancelBufferMinutes}m buffer`}
                             </span>
                             <Badge
                               variant={d.isPastDeadline ? 'danger' : 'success'}
                             >
-                              {formatClockMs(d.deadlineMs)}
+                              {activeOrder.mode === 'ADVANCE'
+                                ? activeOrder.status === 'PREPARING' ||
+                                  activeOrder.status === 'READY'
+                                  ? 'Preparing'
+                                  : 'Open'
+                                : formatClockMs(d.deadlineMs)}
                             </Badge>
                           </div>
                         </div>
@@ -850,7 +937,7 @@ export function StudentOrdersTracker({
             </DialogTitle>
             <DialogDescription>
               {modalEval?.canSelfCancel
-                ? 'Cancelling releases your slot immediately and refunds any paid amount straight to your Campus Wallet.'
+                ? 'Cancelling releases your queue spot immediately and refunds any paid amount straight to your Campus Wallet.'
                 : modalEval?.blockingReason}
             </DialogDescription>
           </DialogHeader>

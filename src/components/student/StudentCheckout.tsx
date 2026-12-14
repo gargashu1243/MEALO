@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeft,
+  CalendarClock,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -18,10 +19,8 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Timer,
   Trash2,
-  Users,
   Wallet,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
@@ -30,19 +29,16 @@ import { useAppPreferences } from '@/components/providers/AppProviders';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { LiveEtaBadge } from '@/components/student/LiveEtaBadge';
 import {
-  calculateCartInstantEta,
-  calculateOrderKitchenStartTimeMs,
+  calculateCartQueueEta,
+  calculateItemPreviewEta,
+  formatExpectedClockTime,
   type OrderSchedulingItem,
 } from '@/lib/domain/scheduling';
-import {
-  getLocalDateKey,
-  mergeShiftSlots,
-  parseSlotDateTimeMs,
-  type CampusShiftNum,
-  type MaterializedSlot,
-} from '@/lib/domain/slots';
-import { MENU_SEED_ITEMS } from '@/lib/domain/menuSeed';
+import type { CampusShiftNum } from '@/lib/domain/slots';
 import { subscribeMenuItems } from '@/lib/firebase/menuService';
 import {
   confirmOrderWithHoldTransaction,
@@ -53,10 +49,10 @@ import {
   subscribeStudentPaymentHolds,
 } from '@/lib/firebase/orderService';
 import {
-  getEffectiveShiftWindows,
-  subscribeCanteenSettings,
-  subscribeDateSlots,
-} from '@/lib/firebase/slotService';
+  DEFAULT_MANUAL_ACTIVE_LIMIT,
+  resolveEffectiveQueueState,
+} from '@/lib/firebase/queueHelpers';
+import { subscribeCanteenSettings } from '@/lib/firebase/slotService';
 import {
   rechargeWalletWithRazorpayTest,
   subscribeStudentWallet,
@@ -70,11 +66,9 @@ import type {
   CanteenSettingsDoc,
   MenuItemDoc,
   OrderItemSnapshot,
-  OrderMode,
   PaymentHoldDoc,
   PaymentMethod,
   QueueStateDoc,
-  TimeSlotDoc,
   WalletDoc,
 } from '@/types/firestore';
 
@@ -85,11 +79,26 @@ function formatClockTime(ms: number): string {
   });
 }
 
+function formatDateTimeShort(ms: number): string {
+  return new Date(ms).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function formatCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
   const secs = String(totalSec % 60).padStart(2, '0');
   return `${mins}:${secs}`;
+}
+
+function toLocalDateTimeInputValue(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function StudentCheckout({
@@ -105,13 +114,13 @@ export function StudentCheckout({
 }) {
   const router = useRouter();
   const { locale } = useAppPreferences();
-  const dateKey = useMemo(() => getLocalDateKey(), []);
 
   const {
     items: cartItems,
-    selectedSlotKey,
+    neededByIso,
     checkoutIdempotencyKey,
     activeHoldId,
+    setNeededByIso,
     setCheckoutIdempotencyKey,
     setActiveHoldId,
     incrementItem,
@@ -122,13 +131,10 @@ export function StudentCheckout({
 
   const [menuItems, setMenuItems] = useState<MenuItemDoc[]>([]);
   const [settings, setSettings] = useState<CanteenSettingsDoc | null>(null);
-  const [persistedSlots, setPersistedSlots] = useState<TimeSlotDoc[]>([]);
   const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
   const [holds, setHolds] = useState<PaymentHoldDoc[]>([]);
   const [wallet, setWallet] = useState<WalletDoc | null>(null);
 
-  const [mode, setMode] = useState<OrderMode>('INSTANT');
-  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] =
     useState<PaymentMethod>('CAMPUS_WALLET');
   const [reservingHold, setReservingHold] = useState(false);
@@ -156,7 +162,6 @@ export function StudentCheckout({
   useEffect(() => {
     const unsubMenu = subscribeMenuItems(setMenuItems, () => {});
     const unsubSettings = subscribeCanteenSettings(setSettings, () => {});
-    const unsubSlots = subscribeDateSlots(dateKey, setPersistedSlots, () => {});
     const unsubQueue = subscribeQueueState(setQueueState, () => {});
     const unsubHolds = subscribeStudentPaymentHolds(uid, setHolds, () => {});
     const unsubWallet = subscribeStudentWallet(uid, setWallet, () => {});
@@ -164,65 +169,42 @@ export function StudentCheckout({
     return () => {
       unsubMenu();
       unsubSettings();
-      unsubSlots();
       unsubQueue();
       unsubHolds();
       unsubWallet();
     };
-  }, [dateKey, uid]);
+  }, [uid]);
 
   const menuLookup = useMemo(() => {
     const map = new Map<string, MenuItemDoc>();
-    for (const seed of MENU_SEED_ITEMS) map.set(seed.id, { ...seed });
     for (const live of menuItems) map.set(live.id, live);
     return map;
   }, [menuItems]);
 
   const cartTotals = useMemo(() => computeCartTotals(cartItems), [cartItems]);
+  const requiresAdvance = cartTotals.requiresAdvanceApproval;
 
+  // Prefill a sensible default "Needed by" (+2 hours) whenever cart requires advance approval
   useEffect(() => {
-    if (cartTotals.requiresPreBook) {
-      setMode('PRE_ORDER');
-    } else if (selectedSlotKey) {
-      setMode('PRE_ORDER');
+    if (requiresAdvance && !neededByIso) {
+      const twoHoursAhead = Date.now() + 2 * 60 * 60_000;
+      const rounded = Math.ceil(twoHoursAhead / (5 * 60_000)) * 5 * 60_000;
+      setNeededByIso(toLocalDateTimeInputValue(rounded));
     }
-  }, [cartTotals.requiresPreBook, selectedSlotKey]);
+  }, [requiresAdvance, neededByIso, setNeededByIso]);
 
-  const shiftSlots: MaterializedSlot[] = useMemo(() => {
-    const windows = getEffectiveShiftWindows(settings);
-    const activeWindows = shift === 1 ? windows.shift1 : windows.shift2;
-    return mergeShiftSlots({
-      dateKey,
-      shift,
-      windows: activeWindows,
-      persistedSlots,
-    });
-  }, [dateKey, shift, settings, persistedSlots]);
-
-  useEffect(() => {
-    if (shiftSlots.length === 0) return;
-    if (selectedSlotId && shiftSlots.some((s) => s.id === selectedSlotId)) {
-      return;
-    }
-    if (selectedSlotKey) {
-      const matched = shiftSlots.find(
-        (s) => `${s.startTime}-${s.endTime}` === selectedSlotKey
-      );
-      if (matched && matched.status === 'OPEN') {
-        setSelectedSlotId(matched.id);
-        return;
-      }
-    }
-    const firstOpen = shiftSlots.find((s) => s.status === 'OPEN');
-    if (firstOpen) {
-      setSelectedSlotId(firstOpen.id);
-    }
-  }, [shiftSlots, selectedSlotId, selectedSlotKey]);
-
-  const selectedSlot = useMemo(
-    () => shiftSlots.find((s) => s.id === selectedSlotId) ?? null,
-    [shiftSlots, selectedSlotId]
+  const ordersPaused = Boolean(settings?.emergencyOrdersPaused);
+  const resolvedQueue = useMemo(
+    () =>
+      resolveEffectiveQueueState(
+        queueState,
+        settings?.manualActiveLimit ?? DEFAULT_MANUAL_ACTIVE_LIMIT
+      ),
+    [queueState, settings?.manualActiveLimit]
   );
+  const isQueueBusy = resolvedQueue.queueStatus === 'BUSY';
+  const isAtOrOverLimit =
+    resolvedQueue.activeOrderCount >= resolvedQueue.manualActiveLimit;
 
   const activeHold = useMemo(() => {
     return (
@@ -249,21 +231,19 @@ export function StudentCheckout({
     ) {
       autoExpiredHoldRef.current.add(activeHold.id);
       releasePaymentHoldTransaction({
-        uid,
         holdId: activeHold.id,
         reasonStatus: 'EXPIRED',
       })
         .then(() => {
           setActiveHoldId(null);
           setCheckoutIdempotencyKey(createIdempotencyKey());
-          toast.warning('Your 15-minute payment hold expired and slot was released.');
+          toast.warning('Your 15-minute payment hold expired.');
         })
         .catch(() => {});
     }
   }, [
     activeHold,
     holdRemainingMs,
-    uid,
     setActiveHoldId,
     setCheckoutIdempotencyKey,
   ]);
@@ -306,6 +286,9 @@ export function StudentCheckout({
   const schedulingItems: OrderSchedulingItem[] = useMemo(
     () =>
       orderItemsSnapshot.map((i) => ({
+        itemId: i.itemId,
+        name: i.name,
+        prepType: i.prepType,
         qty: i.qty,
         batchSize: i.batchSize,
         batchTimeMinutes: i.batchTimeMinutes,
@@ -314,24 +297,44 @@ export function StudentCheckout({
     [orderItemsSnapshot]
   );
 
-  const queueWaitMinutes = useMemo(() => {
-    const activeCount = queueState?.activeOrderCount ?? 0;
-    return Math.min(60, Math.round(activeCount * 3));
-  }, [queueState]);
-
-  const instantEta = useMemo(
-    () => calculateCartInstantEta(queueWaitMinutes, schedulingItems),
-    [queueWaitMinutes, schedulingItems]
+  const etaContext = useMemo(
+    () => ({
+      kitchenDelayMinutes: resolvedQueue.kitchenDelayMinutes,
+      queueStatus: resolvedQueue.queueStatus,
+      busyReason: resolvedQueue.busyReason,
+      delayNote: resolvedQueue.delayNote,
+      nowMs,
+    }),
+    [
+      resolvedQueue.kitchenDelayMinutes,
+      resolvedQueue.queueStatus,
+      resolvedQueue.busyReason,
+      resolvedQueue.delayNote,
+      nowMs,
+    ]
   );
 
-  const previewKitchenStartMs = useMemo(() => {
-    if (!selectedSlot) return null;
-    const slotStartMs = parseSlotDateTimeMs(
-      selectedSlot.date,
-      selectedSlot.startTime
-    );
-    return calculateOrderKitchenStartTimeMs(slotStartMs, schedulingItems);
-  }, [selectedSlot, schedulingItems]);
+  const queueEta = useMemo(
+    () =>
+      calculateCartQueueEta(
+        resolvedQueue.pendingQtyByItem,
+        schedulingItems,
+        etaContext
+      ),
+    [resolvedQueue.pendingQtyByItem, schedulingItems, etaContext]
+  );
+
+  const neededByMs = useMemo(() => {
+    if (!neededByIso) return null;
+    const parsed = new Date(neededByIso).getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [neededByIso]);
+
+  const neededByValid =
+    !requiresAdvance ||
+    (neededByMs !== null &&
+      neededByMs >= nowMs + 5 * 60_000 &&
+      neededByMs <= nowMs + 7 * 86_400_000);
 
   const unavailableInCart = useMemo(() => {
     return cartItems.filter((c) => {
@@ -340,15 +343,30 @@ export function StudentCheckout({
     });
   }, [cartItems, menuLookup]);
 
-  const effectiveMode: OrderMode = activeHold ? activeHold.mode : mode;
-  const activeHoldSlot = useMemo(() => {
-    if (!activeHold?.slotId) return selectedSlot;
-    return (
-      shiftSlots.find((s) => s.id === activeHold.slotId) ?? selectedSlot
-    );
-  }, [activeHold, shiftSlots, selectedSlot]);
+  const effectiveMode: 'INSTANT' | 'ADVANCE' = activeHold
+    ? activeHold.mode === 'ADVANCE'
+      ? 'ADVANCE'
+      : 'INSTANT'
+    : requiresAdvance
+      ? 'ADVANCE'
+      : 'INSTANT';
+
+  const effectiveNeededByMs =
+    activeHold?.neededByTime?.toMillis?.() ?? neededByMs;
 
   const handleReserveHold = async () => {
+    if (ordersPaused) {
+      toast.error('Canteen ordering is temporarily paused by Admin.');
+      return;
+    }
+    if (isQueueBusy) {
+      toast.error('Kitchen is currently marked Busy by Staff.', {
+        description:
+          resolvedQueue.busyReason ||
+          'Please wait until Staff switches back to Accepting Orders.',
+      });
+      return;
+    }
     if (cartItems.length === 0) {
       toast.error('Your cart is empty.');
       return;
@@ -357,15 +375,9 @@ export function StudentCheckout({
       toast.error('Remove unavailable dishes from your cart before reserving.');
       return;
     }
-    if (mode === 'PRE_ORDER') {
-      if (!selectedSlot) {
-        toast.error('Select a 10-minute pickup slot for your shift.');
-        return;
-      }
-      if (selectedSlot.status === 'CLOSED') {
-        toast.error('This slot was closed manually by Kitchen Staff.');
-        return;
-      }
+    if (requiresAdvance && !neededByValid) {
+      toast.error('Choose a valid "Needed by" date & time (at least 5 min ahead).');
+      return;
     }
 
     const idemKey = checkoutIdempotencyKey || createIdempotencyKey();
@@ -378,8 +390,8 @@ export function StudentCheckout({
       const res = await createPaymentHoldTransaction({
         uid,
         shift,
-        mode,
-        slot: mode === 'PRE_ORDER' ? selectedSlot : null,
+        mode: requiresAdvance ? 'ADVANCE' : 'INSTANT',
+        neededByMs: requiresAdvance ? neededByMs : null,
         items: orderItemsSnapshot,
         totalAmount: liveSubtotal,
         idempotencyKey: idemKey,
@@ -395,10 +407,9 @@ export function StudentCheckout({
       if (res.holdId) {
         setActiveHoldId(res.holdId);
         toast.success('15-minute payment hold locked.', {
-          description:
-            mode === 'PRE_ORDER' && selectedSlot
-              ? `Reserved counter spot in ${selectedSlot.startTime}–${selectedSlot.endTime}.`
-              : 'Ready for instant counter confirmation.',
+          description: requiresAdvance
+            ? 'Advance request ready — Staff or Admin approval will start prep.'
+            : `Live ETA: ${queueEta.minMinutes}–${queueEta.maxMinutes} min in FCFS queue.`,
         });
       }
     } catch (err) {
@@ -415,7 +426,6 @@ export function StudentCheckout({
     setReleasingHold(true);
     try {
       await releasePaymentHoldTransaction({
-        uid,
         holdId: activeHold.id,
         reasonStatus: 'RELEASED',
       });
@@ -447,14 +457,16 @@ export function StudentCheckout({
     if (!activeHold) return;
     setConfirmingOrder(true);
     try {
+      const holdMode =
+        activeHold.mode === 'ADVANCE' ? 'ADVANCE' : 'INSTANT';
       const res = await confirmOrderWithHoldTransaction({
         firebaseUser,
         studentName,
         shift,
         holdId: activeHold.id,
         idempotencyKey: activeHold.idempotencyKey,
-        mode: activeHold.mode,
-        slotId: activeHold.slotId,
+        mode: holdMode,
+        neededByMs: activeHold.neededByTime?.toMillis?.() ?? neededByMs,
         paymentMethod: method,
         gatewayOrderId,
         gatewayPaymentId,
@@ -463,7 +475,9 @@ export function StudentCheckout({
       toast.success(
         res.deduplicated
           ? 'Order already confirmed (idempotent protection).'
-          : 'Order placed! Your QR pickup token is ready.'
+          : holdMode === 'ADVANCE'
+            ? 'Advance order submitted for Staff/Admin approval!'
+            : 'Order placed! Your QR pickup token is ready.'
       );
       router.replace(`/student/orders?orderId=${res.orderId}`);
     } catch (err) {
@@ -541,7 +555,7 @@ export function StudentCheckout({
           {locale === 'hi' ? 'आपका कार्ट खाली है' : 'Your cart is empty'}
         </h1>
         <p className="mt-2 text-sm text-[var(--mealo-muted)]">
-          Add freshly prepared vegetarian dishes from today&apos;s campus menu to book an instant counter token or 10-minute pre-order slot.
+          Add freshly prepared vegetarian dishes from today&apos;s campus menu to join the live kitchen queue with a real-time ETA range.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Button asChild>
@@ -577,7 +591,7 @@ export function StudentCheckout({
             Cart &amp; Checkout
           </h1>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-            Shift {shift} Dining · Atomic 15-minute hold · Signed QR pickup token
+            First-Come-First-Served Queue · Atomic 15-minute hold · Signed QR token
           </p>
         </div>
 
@@ -588,7 +602,9 @@ export function StudentCheckout({
               <span>Wallet: ₹{walletBalance}</span>
             </Badge>
           </Link>
-          <Badge variant="info">Shift {shift} Slots Only</Badge>
+          <Badge variant={isQueueBusy ? 'danger' : 'info'}>
+            {isQueueBusy ? 'Kitchen Busy' : 'Accepting Orders'}
+          </Badge>
           {checkoutIdempotencyKey && (
             <Badge variant="neutral" className="font-mono text-[11px]">
               <KeyRound className="h-3 w-3" />
@@ -597,6 +613,64 @@ export function StudentCheckout({
           )}
         </div>
       </div>
+
+      {ordersPaused && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl border border-[#EF4444]/45 bg-[#EF4444]/10 px-4 py-3 text-sm text-[#991B1B] dark:text-[#FCA5A5]"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-heading font-bold">
+              New Student Orders Temporarily Paused
+            </p>
+            <p className="text-xs opacity-90">
+              Canteen Admin has temporarily paused incoming checkouts. Active tokens are unaffected.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isQueueBusy && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl border border-[#EF4444]/45 bg-[#EF4444]/10 px-4 py-3 text-sm text-[#991B1B] dark:text-[#FCA5A5]"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-heading font-bold">
+              Kitchen Marked Busy by Staff
+            </p>
+            <p className="text-xs opacity-90">
+              {resolvedQueue.busyReason
+                ? resolvedQueue.busyReason
+                : 'New orders are paused manually by Kitchen Staff while the current batch clears.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {!isQueueBusy && resolvedQueue.kitchenDelayMinutes > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-2xl border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-4 py-3 text-xs text-[#B45309] dark:text-[#FBBF24]"
+        >
+          <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Kitchen Delay Active (+{resolvedQueue.kitchenDelayMinutes} min):{' '}
+            {resolvedQueue.delayNote || 'High kitchen load right now.'} Delay minutes are automatically included in your live ETA below.
+          </span>
+        </div>
+      )}
+
+      {!isQueueBusy && isAtOrOverLimit && (
+        <div className="flex items-start gap-3 rounded-2xl border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-4 py-3 text-xs text-[#B45309] dark:text-[#FBBF24]">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            High queue volume ({resolvedQueue.activeOrderCount} active orders). Ordering remains open — check the live ETA range below before confirming.
+          </span>
+        </div>
+      )}
 
       {/* Active 15-Minute Hold Banner */}
       {activeHold && (
@@ -617,8 +691,8 @@ export function StudentCheckout({
                   </Badge>
                 </div>
                 <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                  {activeHold.mode === 'PRE_ORDER' && activeHoldSlot
-                    ? `Your slot ${activeHoldSlot.startTime}–${activeHoldSlot.endTime} spot is reserved while you complete payment.`
+                  {effectiveMode === 'ADVANCE' && effectiveNeededByMs
+                    ? `Advance hold locked for Needed by ${formatDateTimeShort(effectiveNeededByMs)} (pending Staff/Admin approval).`
                     : 'Your instant queue order hold is locked for 15 minutes.'}
                 </p>
               </div>
@@ -642,228 +716,184 @@ export function StudentCheckout({
       )}
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left column: Mode + Instant ETA / Pre-order Slots */}
+        {/* Left column: Instant FCFS Queue ETA OR Advance Needed-by Approval */}
         <div className="space-y-6 lg:col-span-7">
-          {/* Mode Selector */}
-          <Card className="p-5">
-            <CardHeader className="p-0 pb-4">
-              <CardTitle className="text-lg">1. Choose Order Timing</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0 space-y-4">
-              {cartTotals.requiresPreBook && (
-                <div className="flex items-start gap-2.5 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3 text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    Your cart includes an Advance Pre-Book dish (Type D). Instant ordering is disabled for this order — choose a 10-minute slot below.
-                  </span>
-                </div>
-              )}
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  disabled={cartTotals.requiresPreBook || Boolean(activeHold)}
-                  onClick={() => setMode('INSTANT')}
-                  className={`flex flex-col items-start gap-1.5 rounded-2xl border p-4 text-left transition-all ${
-                    effectiveMode === 'INSTANT'
-                      ? 'border-[#2F9E44] bg-[#2F9E44]/10 ring-1 ring-[#2F9E44]'
-                      : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] hover:bg-[#2F9E44]/5'
-                  } disabled:cursor-not-allowed disabled:opacity-55`}
-                >
-                  <div className="flex w-full items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 font-heading text-base font-bold">
-                      <Flame className="h-4 w-4 text-[#FF8A3D]" />
-                      <span>Instant Counter Order</span>
-                    </span>
-                    {effectiveMode === 'INSTANT' && (
-                      <CheckCircle2 className="h-4 w-4 text-[#2F9E44]" />
-                    )}
-                  </div>
-                  <p className="text-xs text-[var(--mealo-muted)]">
-                    Prepare right now based on live kitchen queue wait + batch prep time.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={Boolean(activeHold)}
-                  onClick={() => setMode('PRE_ORDER')}
-                  className={`flex flex-col items-start gap-1.5 rounded-2xl border p-4 text-left transition-all ${
-                    effectiveMode === 'PRE_ORDER'
-                      ? 'border-[#2F9E44] bg-[#2F9E44]/10 ring-1 ring-[#2F9E44]'
-                      : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] hover:bg-[#2F9E44]/5'
-                  } disabled:cursor-not-allowed disabled:opacity-55`}
-                >
-                  <div className="flex w-full items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 font-heading text-base font-bold">
-                      <Clock className="h-4 w-4 text-[#2F9E44]" />
-                      <span>10-Min Slot Pre-Order</span>
-                    </span>
-                    {effectiveMode === 'PRE_ORDER' && (
-                      <CheckCircle2 className="h-4 w-4 text-[#2F9E44]" />
-                    )}
-                  </div>
-                  <p className="text-xs text-[var(--mealo-muted)]">
-                    Pick a Shift {shift} 10-minute window. Kitchen auto-schedules your batch start.
-                  </p>
-                </button>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Instant ETA OR Pre-order Slot Grid */}
           {effectiveMode === 'INSTANT' ? (
-            <Card className="p-5">
-              <CardHeader className="p-0 pb-3">
-                <div className="flex items-center justify-between gap-2">
-                  <CardTitle className="text-lg">
-                    2. Live Instant Pickup ETA
-                  </CardTitle>
-                  <Badge variant="success">Live Queue Synced</Badge>
+            <Card className="p-5 space-y-4">
+              <CardHeader className="p-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Flame className="h-5 w-5 text-[#FF8A3D]" />
+                    <CardTitle className="text-lg">
+                      1. Live Instant Queue &amp; Batch ETA
+                    </CardTitle>
+                  </div>
+                  <Badge variant="success">FCFS Queue Synced</Badge>
                 </div>
               </CardHeader>
               <CardContent className="p-0 space-y-4">
-                <div className="rounded-2xl border border-[#2F9E44]/30 bg-[#2F9E44]/8 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#2F9E44]">
-                    Estimated Ready Range (Now + Queue Wait + Own Prep)
-                  </p>
-                  <div className="mt-1 flex flex-wrap items-baseline gap-3">
+                <div className="rounded-2xl border border-[#2F9E44]/30 bg-[#DCFCE7]/35 p-4 dark:bg-[#22C55E]/10">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#15803D] dark:text-[#86EFAC]">
+                      Estimated Ready Time (Queue Wait + Own Prep{queueEta.delayMinutes > 0 ? ' + Delay' : ''})
+                    </p>
+                    <LiveEtaBadge
+                      label={
+                        queueEta.kind === 'INSTANT'
+                          ? queueEta.rangeText
+                          : `${queueEta.rangeText} · by ${queueEta.expectedClockText}`
+                      }
+                    />
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-baseline gap-3">
                     <span className="font-heading text-3xl font-bold text-[var(--mealo-charcoal)] tabular-nums">
-                      {instantEta.minMinutes}–{instantEta.maxMinutes} mins
+                      {queueEta.kind === 'INSTANT'
+                        ? queueEta.rangeText
+                        : `${queueEta.minMinutes}–${queueEta.maxMinutes} mins`}
                     </span>
-                    <span className="text-sm font-medium text-[var(--mealo-muted)] tabular-nums">
-                      ({formatClockTime(nowMs + instantEta.minMinutes * 60_000)}{' '}
-                      –{' '}
-                      {formatClockTime(nowMs + instantEta.maxMinutes * 60_000)})
+                    <span className="text-sm font-medium text-[#15803D] dark:text-[#86EFAC] tabular-nums">
+                      by {formatExpectedClockTime(queueEta.expectedClockMs)} (window{' '}
+                      {formatClockTime(nowMs + queueEta.minMinutes * 60_000)} –{' '}
+                      {formatClockTime(nowMs + queueEta.maxMinutes * 60_000)})
                     </span>
                   </div>
-                  <div className="mt-3 grid gap-2 text-xs text-[var(--mealo-muted)] sm:grid-cols-3">
+                  {queueEta.longestItemName && queueEta.itemBreakdowns.length > 1 && (
+                    <p className="mt-1 text-xs text-[var(--mealo-muted)]">
+                      Based on longest dish in cart: <strong>{queueEta.longestItemName}</strong>
+                    </p>
+                  )}
+                  <div
+                    className={`mt-3 grid gap-2 text-xs text-[var(--mealo-muted)] ${
+                      queueEta.delayMinutes > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                    }`}
+                  >
                     <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
-                      <span className="block text-[11px] uppercase">Queue Wait</span>
+                      <span className="block text-[11px] uppercase">
+                        Queue Batch Wait
+                      </span>
                       <strong className="text-sm text-[var(--mealo-charcoal)] tabular-nums">
-                        +{instantEta.queueWaitMinutes} min
+                        +{queueEta.queueWaitMinutes} min
                       </strong>
                     </div>
                     <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
-                      <span className="block text-[11px] uppercase">Batch Prep</span>
+                      <span className="block text-[11px] uppercase">
+                        Own Prep + Buffer
+                      </span>
                       <strong className="text-sm text-[var(--mealo-charcoal)] tabular-nums">
-                        +{instantEta.ownPrepMinutes} min
+                        +{queueEta.ownPrepMinutes} min
                       </strong>
                     </div>
+                    {queueEta.delayMinutes > 0 && (
+                      <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
+                        <span className="block text-[11px] uppercase text-[#B45309] dark:text-[#FBBF24]">
+                          Kitchen Delay
+                        </span>
+                        <strong className="text-sm text-[#B45309] dark:text-[#FBBF24] tabular-nums">
+                          +{queueEta.delayMinutes} min
+                        </strong>
+                      </div>
+                    )}
                     <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
-                      <span className="block text-[11px] uppercase">Active Queue</span>
+                      <span className="block text-[11px] uppercase">
+                        Active Kitchen Queue
+                      </span>
                       <strong className="text-sm text-[var(--mealo-charcoal)] tabular-nums">
-                        {queueState?.activeOrderCount ?? 0} orders
+                        {resolvedQueue.activeOrderCount} orders
                       </strong>
                     </div>
                   </div>
+                  <p className="mt-3 text-[11px] text-[var(--mealo-muted)]">
+                    ETA is only an estimate; only kitchen staff can mark an order Ready.
+                  </p>
+                </div>
+
+                {/* Per-item pending batch wait breakdown */}
+                {queueEta.itemBreakdowns.length > 0 && (
+                  <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4 space-y-2.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
+                      Per-Item Batch Queue Breakdown
+                    </p>
+                    <div className="divide-y divide-[var(--mealo-border)]">
+                      {queueEta.itemBreakdowns.map((row) => (
+                        <div
+                          key={row.itemId}
+                          className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-semibold text-[var(--mealo-charcoal)]">
+                              {row.qty}× {row.name}
+                            </p>
+                            <p className="text-[11px] text-[var(--mealo-muted)] tabular-nums">
+                              {row.pendingQty > 0
+                                ? `${row.pendingQty} ahead (${row.pendingBatches} batch × ${row.batchTimeMinutes}m)`
+                                : 'No pending queue ahead'}{' '}
+                              · Own prep {row.ownPrepMinutes}m
+                            </p>
+                          </div>
+                          <span className="font-heading font-bold text-[#2F9E44] tabular-nums">
+                            ~{row.totalMinutes} min
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3 text-xs text-[var(--mealo-muted)]">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2F9E44]" />
+                  <span>
+                    Instant orders enter the kitchen&apos;s first-come-first-served queue immediately. Free self-cancellation &amp; instant wallet refund remain open for 2 minutes until Staff taps Preparing.
+                  </span>
                 </div>
               </CardContent>
             </Card>
           ) : (
-            <Card className="p-5">
-              <CardHeader className="p-0 pb-4">
+            <Card className="p-5 space-y-4">
+              <CardHeader className="p-0">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="h-5 w-5 text-[#FF8A3D]" />
                     <CardTitle className="text-lg">
-                      2. Select Shift {shift} 10-Minute Slot
+                      1. Advance Order · Needed-By Pickup Time
                     </CardTitle>
-                    <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
-                      Only intervals assigned to your dining shift (Shift {shift}) are shown for {dateKey}.
-                    </p>
                   </div>
-                  <Badge variant="info">
-                    <Users className="h-3.5 w-3.5" />
-                    <span>Reserved for walk-in 20%</span>
-                  </Badge>
+                  <Badge variant="warning">Staff / Admin Approval Required</Badge>
                 </div>
               </CardHeader>
-
               <CardContent className="p-0 space-y-4">
-                <div className="flex items-start gap-2.5 rounded-xl border border-[#2F9E44]/30 bg-[#2F9E44]/8 p-3 text-xs text-[var(--mealo-charcoal)]">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2F9E44]" />
+                <div className="flex items-start gap-2.5 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3 text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    <strong>Walk-in Policy:</strong> 20% of every slot is reserved for walk-in students. Booked counters &amp; 80%/100% alerts are live reference indicators only — slots remain open unless manually closed by Kitchen Staff.
+                    Your cart includes an Advance-Only dish (Type D, such as Veg Biryani or bulk meal). Select when you need this order ready. Kitchen Staff or Admin will review and approve it before cooking starts.
                   </span>
                 </div>
 
-                {shiftSlots.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-[var(--mealo-border)] p-6 text-center text-sm text-[var(--mealo-muted)]">
-                    No Shift {shift} 10-minute interval windows are configured today.
-                  </div>
-                ) : (
-                  <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-                    {shiftSlots.map((slot) => {
-                      const isClosed = slot.status === 'CLOSED';
-                      const isSelected =
-                        (activeHoldSlot?.id ?? selectedSlot?.id) === slot.id;
-                      return (
-                        <button
-                          key={slot.id}
-                          type="button"
-                          disabled={isClosed || Boolean(activeHold)}
-                          onClick={() => setSelectedSlotId(slot.id)}
-                          className={`flex flex-col justify-between gap-2 rounded-2xl border p-3.5 text-left transition-all ${
-                            isClosed
-                              ? 'border-[var(--mealo-border)] bg-[var(--mealo-cream)]/60 opacity-55 cursor-not-allowed'
-                              : isSelected
-                                ? 'border-[#2F9E44] bg-[#2F9E44]/10 ring-2 ring-[#2F9E44]/40'
-                                : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] hover:border-[#2F9E44]/60'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-heading text-sm font-bold tabular-nums">
-                              {slot.startTime} – {slot.endTime}
-                            </span>
-                            {isClosed ? (
-                              <Badge variant="danger">Closed</Badge>
-                            ) : slot.alertLevel === 'FULL_100' ? (
-                              <Badge variant="warning">100%+ Open</Badge>
-                            ) : slot.alertLevel === 'WARNING_80' ? (
-                              <Badge variant="warning">80%+ Busy</Badge>
-                            ) : (
-                              <Badge variant="success">Open</Badge>
-                            )}
-                          </div>
-
-                          <div className="space-y-0.5 text-[11px] text-[var(--mealo-muted)] tabular-nums">
-                            <div className="flex items-center justify-between">
-                              <span>Online booked</span>
-                              <strong className="text-[var(--mealo-charcoal)]">
-                                {slot.bookedCount} / {slot.onlineCapacity}
-                              </strong>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <span>Reserved walk-in (20%)</span>
-                              <span>{slot.walkInReserveCount}</span>
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {selectedSlot && previewKitchenStartMs !== null && (
-                  <div className="rounded-2xl border border-[#FF8A3D]/35 bg-[#FF8A3D]/10 p-3.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--mealo-charcoal)]">
-                        <Sparkles className="h-4 w-4 text-[#FF8A3D]" />
-                        <span>Computed Kitchen Batch Start</span>
-                      </span>
-                      <strong className="font-heading text-sm text-[var(--mealo-charcoal)] tabular-nums">
-                        {formatClockTime(previewKitchenStartMs)}
-                      </strong>
-                    </div>
-                    <p className="mt-1 text-[var(--mealo-muted)]">
-                      Scheduled via{' '}
-                      <code className="font-mono">
-                        slotStart − ceil(qty/batchSize) × batchTime − buffer
-                      </code>{' '}
-                      for pickup at {selectedSlot.startTime}.
+                <div className="space-y-2 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
+                  <Label
+                    htmlFor="advance-needed-by"
+                    className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]"
+                  >
+                    Needed By Date &amp; Time
+                  </Label>
+                  <Input
+                    id="advance-needed-by"
+                    type="datetime-local"
+                    disabled={Boolean(activeHold)}
+                    min={toLocalDateTimeInputValue(nowMs + 5 * 60_000)}
+                    max={toLocalDateTimeInputValue(nowMs + 7 * 86_400_000)}
+                    value={neededByIso ?? ''}
+                    onChange={(e) => setNeededByIso(e.target.value)}
+                    className="font-mono text-sm"
+                  />
+                  {!neededByValid && (
+                    <p className="text-xs font-medium text-[#EF4444]">
+                      Pick a date/time at least 5 minutes from now (within 7 days).
                     </p>
-                  </div>
-                )}
+                  )}
+                  <p className="text-xs text-[var(--mealo-muted)]">
+                    You may self-cancel free anytime while awaiting approval or before Staff taps Preparing. If rejected by Staff/Admin, any paid amount refunds instantly to Campus Wallet.
+                  </p>
+                </div>
               </CardContent>
             </Card>
           )}
@@ -898,6 +928,26 @@ export function StudentCheckout({
                   const live = menuLookup.get(entry.itemId);
                   const unitPrice = live?.price ?? entry.price;
                   const unavailable = live?.availabilityStatus === 'UNAVAILABLE';
+                  const itemEta = calculateItemPreviewEta(
+                    resolvedQueue.pendingQtyByItem,
+                    {
+                      itemId: entry.itemId,
+                      name: entry.name,
+                      prepType: live?.prepType ?? entry.prepType,
+                      availabilityStatus: live?.availabilityStatus ?? 'AVAILABLE',
+                      qty: entry.qty,
+                      batchSize: Math.max(1, live?.batchSize ?? entry.batchSize ?? 1),
+                      batchTimeMinutes: Math.max(
+                        0,
+                        live?.batchTimeMinutes ?? entry.batchTimeMinutes ?? 5
+                      ),
+                      bufferMinutes: Math.max(
+                        0,
+                        live?.bufferMinutes ?? entry.bufferMinutes ?? 2
+                      ),
+                    },
+                    etaContext
+                  );
                   return (
                     <div
                       key={entry.itemId}
@@ -907,7 +957,7 @@ export function StudentCheckout({
                           : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)]'
                       }`}
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-1">
                         <p className="truncate text-sm font-semibold">
                           {locale === 'hi' ? entry.nameHi : entry.name}
                         </p>
@@ -917,6 +967,11 @@ export function StudentCheckout({
                             ₹{unitPrice * entry.qty}
                           </strong>
                         </p>
+                        <LiveEtaBadge
+                          size="xs"
+                          unavailable={itemEta.kind === 'UNAVAILABLE'}
+                          label={itemEta.rangeText}
+                        />
                       </div>
 
                       {!activeHold ? (
@@ -960,17 +1015,48 @@ export function StudentCheckout({
                 })}
               </div>
 
-              <div className="space-y-2 border-t border-[var(--mealo-border)] pt-3 text-sm">
+              <div className="space-y-3 border-t border-[var(--mealo-border)] pt-3 text-sm">
                 <div className="flex items-center justify-between text-[var(--mealo-muted)]">
                   <span>Order Mode</span>
-                  <strong className="text-[var(--mealo-charcoal)]">
-                    {effectiveMode === 'PRE_ORDER'
-                      ? activeHoldSlot
-                        ? `Pre-Order (${activeHoldSlot.startTime}–${activeHoldSlot.endTime})`
-                        : 'Pre-Order'
-                      : `Instant (${instantEta.minMinutes}–${instantEta.maxMinutes} min)`}
+                  <strong className="text-[var(--mealo-charcoal)] tabular-nums">
+                    {effectiveMode === 'ADVANCE'
+                      ? effectiveNeededByMs
+                        ? `Advance (${formatDateTimeShort(effectiveNeededByMs)})`
+                        : 'Advance (Approval Required)'
+                      : 'Instant Queue (FCFS)'}
                   </strong>
                 </div>
+
+                {/* Location (4): Checkout page right before payment with ETA range & expected clock time */}
+                {effectiveMode === 'INSTANT' && (
+                  <div className="rounded-xl border border-[#2F9E44]/30 bg-[#DCFCE7]/40 p-3 space-y-1.5 dark:bg-[#22C55E]/10">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#15803D] dark:text-[#86EFAC]">
+                        Estimated Ready Before Payment
+                      </span>
+                      <LiveEtaBadge
+                        size="sm"
+                        label={
+                          queueEta.kind === 'INSTANT'
+                            ? `${queueEta.rangeText} · by ${queueEta.expectedClockText}`
+                            : `${queueEta.rangeText} · by ${queueEta.expectedClockText}`
+                        }
+                      />
+                    </div>
+                    {(isQueueBusy || queueEta.delayMinutes > 0) && (
+                      <p className="text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
+                        {isQueueBusy ? 'Kitchen is marked Busy. ' : ''}
+                        {queueEta.delayMinutes > 0
+                          ? `Includes +${queueEta.delayMinutes} min kitchen delay.`
+                          : ''}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-[var(--mealo-muted)]">
+                      ETA is only an estimate; only staff can mark an order Ready.
+                    </p>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between">
                   <span className="font-medium text-[var(--mealo-muted)]">
                     Total Payable
@@ -988,10 +1074,11 @@ export function StudentCheckout({
                     size="lg"
                     className="w-full"
                     disabled={
+                      ordersPaused ||
+                      isQueueBusy ||
                       reservingHold ||
                       unavailableInCart.length > 0 ||
-                      (mode === 'PRE_ORDER' &&
-                        (!selectedSlot || selectedSlot.status === 'CLOSED'))
+                      !neededByValid
                     }
                     onClick={handleReserveHold}
                   >
@@ -1045,7 +1132,7 @@ export function StudentCheckout({
                       {
                         id: 'COUNTER_HOLD' as PaymentMethod,
                         label: 'Pay at Counter (Hold Confirmed)',
-                        sub: 'Reserve slot & pay cash/UPI at pickup desk',
+                        sub: 'Reserve queue token & pay cash/UPI at pickup desk',
                         icon: Clock,
                       },
                     ].map((opt) => {
@@ -1112,7 +1199,8 @@ export function StudentCheckout({
                     disabled={
                       confirmingOrder ||
                       holdRemainingMs <= 0 ||
-                      walletInsufficient
+                      walletInsufficient ||
+                      isQueueBusy
                     }
                     onClick={handleConfirmOrder}
                   >
@@ -1146,7 +1234,7 @@ export function StudentCheckout({
         description={
           rzpPurpose === 'WALLET_RECHARGE'
             ? `Add ₹${rzpAmountInr} to Mealo Campus Wallet`
-            : `Order Payment · ${activeHold?.mode ?? mode}`
+            : `Order Payment · ${effectiveMode}`
         }
         onVerified={handleRazorpayVerified}
       />

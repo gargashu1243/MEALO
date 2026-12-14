@@ -35,17 +35,20 @@ import {
   subscribeRecentNotificationEvents,
 } from '@/lib/firebase/notificationService';
 import type {
+  NotificationDeliveryStatus,
   NotificationEventDoc,
   NotificationTemplateDoc,
 } from '@/types/firestore';
 
+type DeliveryFilter = 'ALL' | NotificationDeliveryStatus;
+
 const SAMPLE_VARIABLES: Record<string, string | number> = {
   tokenNumber: 'ML-1042',
-  mode: 'Pre-Order',
+  mode: 'Advance',
   totalAmount: 145,
   etaText: 'Ready ~12:40 PM',
   itemName: 'Masala Dosa',
-  slotTime: '12:40–12:50',
+  slotTime: '12:45 PM',
   refundAmount: 145,
   reason: 'Class schedule changed',
   delayMinutes: 5,
@@ -97,6 +100,27 @@ export function AdminNotificationsPanel({
   const [savingTpl, setSavingTpl] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [simulatingRetry, setSimulatingRetry] = useState(false);
+  const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>('ALL');
+
+  const deliveryStats = useMemo(() => {
+    const total = events.length;
+    const sent = events.filter((e) => e.deliveryStatus === 'SENT').length;
+    const retrying = events.filter(
+      (e) => e.deliveryStatus === 'PENDING' || e.deliveryStatus === 'RETRYING'
+    ).length;
+    const failed = events.filter((e) => e.deliveryStatus === 'FAILED').length;
+    const skipped = events.filter(
+      (e) => e.deliveryStatus === 'SKIPPED_DISABLED'
+    ).length;
+    const successRate =
+      total > 0 ? Math.round((sent / total) * 100) : 100;
+    return { total, sent, retrying, failed, skipped, successRate };
+  }, [events]);
+
+  const filteredEvents = useMemo(() => {
+    if (deliveryFilter === 'ALL') return events;
+    return events.filter((e) => e.deliveryStatus === deliveryFilter);
+  }, [events, deliveryFilter]);
 
   useEffect(() => {
     const unsubTpls = subscribeNotificationTemplates(setTemplates);
@@ -403,32 +427,95 @@ export function AdminNotificationsPanel({
         </Card>
       </div>
 
+      {/* Notification Delivery Report Summary */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <Card className="p-4">
+          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
+            Delivery Rate
+          </p>
+          <p className="mt-1 font-heading text-2xl font-bold text-[#2F9E44] tabular-nums">
+            {deliveryStats.successRate}%
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
+            Sent / Delivered
+          </p>
+          <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
+            {deliveryStats.sent}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
+            Pending / Retrying
+          </p>
+          <p className="mt-1 font-heading text-2xl font-bold text-[#FF8A3D] tabular-nums">
+            {deliveryStats.retrying}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
+            Failed (3/3 Exhausted)
+          </p>
+          <p className="mt-1 font-heading text-2xl font-bold text-[#B91C1C] dark:text-[#F87171] tabular-nums">
+            {deliveryStats.failed}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
+            Opted Out / Skipped
+          </p>
+          <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
+            {deliveryStats.skipped}
+          </p>
+        </Card>
+      </div>
+
       {/* Unique Event & 3x Retry Pipeline Log */}
       <Card className="p-6">
         <CardHeader className="p-0 pb-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="text-lg">
-                Notification Events &amp; 3-Attempt Push Delivery Log
+                Notification Delivery Report &amp; 3-Attempt Retry Log
               </CardTitle>
               <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
                 Every status change stores a unique event ID and retries failed FCM pushes up to 3 times.
               </p>
             </div>
-            <Badge variant="neutral" className="tabular-nums">
-              {events.length} recent events
-            </Badge>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  'ALL',
+                  'SENT',
+                  'RETRYING',
+                  'FAILED',
+                  'PENDING',
+                  'SKIPPED_DISABLED',
+                ] as DeliveryFilter[]
+              ).map((st) => (
+                <Button
+                  key={st}
+                  type="button"
+                  size="sm"
+                  variant={deliveryFilter === st ? 'default' : 'outline'}
+                  onClick={() => setDeliveryFilter(st)}
+                >
+                  {st === 'SKIPPED_DISABLED' ? 'SKIPPED' : st}
+                </Button>
+              ))}
+            </div>
           </div>
         </CardHeader>
 
         <CardContent className="p-0">
-          {events.length === 0 ? (
+          {filteredEvents.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[var(--mealo-border)] p-6 text-center text-sm text-[var(--mealo-muted)]">
-              No notification events recorded yet. Place or update an order, or run a retry test above.
+              No notification events match this delivery filter.
             </div>
           ) : (
             <div className="divide-y divide-[var(--mealo-border)] rounded-xl border border-[var(--mealo-border)]">
-              {events.map((evt) => {
+              {filteredEvents.map((evt) => {
                 const retryAllowed = canRetryPushEvent({
                   deliveryStatus: evt.deliveryStatus,
                   retryCount: evt.retryCount,

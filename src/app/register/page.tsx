@@ -187,7 +187,7 @@ function RegisterContent() {
               Create your campus canteen account
             </CardTitle>
             <p className="mt-1.5 text-sm text-[var(--mealo-muted)]">
-              Register with your college ID and campus shift for instant queue ETAs and 10-minute pre-order slots.
+              Register with your college ID and campus shift for live FCFS queue ETAs and Advance Needed-by orders.
             </p>
           </CardHeader>
 

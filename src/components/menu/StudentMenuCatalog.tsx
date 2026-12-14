@@ -3,9 +3,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  AlertTriangle,
   ArrowRight,
   Clock,
-  Info,
   Leaf,
   Minus,
   Plus,
@@ -13,11 +13,13 @@ import {
   Search,
   ShoppingBag,
   Trash2,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppPreferences } from '@/components/providers/AppProviders';
 import { MenuItemImage } from '@/components/menu/MenuItemImage';
+import { LiveEtaBadge } from '@/components/student/LiveEtaBadge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -31,18 +33,29 @@ import {
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  CAMPUS_INTERVAL_SLOTS,
   filterMenuItems,
   getCategoryLabel,
   getEffectiveItemAvailability,
   getPreBookingLabel,
   getPrepTypeBadgeLabel,
-  sortMenuItems,
 } from '@/lib/domain/menu';
-import { MENU_SEED_ITEMS } from '@/lib/domain/menuSeed';
+import {
+  calculateCartQueueEta,
+  calculateItemPreviewEta,
+} from '@/lib/domain/scheduling';
 import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import { subscribeQueueState } from '@/lib/firebase/orderService';
+import {
+  DEFAULT_MANUAL_ACTIVE_LIMIT,
+  resolveEffectiveQueueState,
+} from '@/lib/firebase/queueHelpers';
 import { computeCartTotals, useCartStore } from '@/lib/store/cartStore';
-import { MENU_CATEGORIES, type MenuCategory, type MenuItemDoc } from '@/types/firestore';
+import {
+  MENU_CATEGORIES,
+  type MenuCategory,
+  type MenuItemDoc,
+  type QueueStateDoc,
+} from '@/types/firestore';
 
 export function StudentMenuCatalog({
   isAuthenticated,
@@ -51,6 +64,8 @@ export function StudentMenuCatalog({
 }) {
   const { locale } = useAppPreferences();
   const [liveItems, setLiveItems] = useState<MenuItemDoc[]>([]);
+  const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
+  const [mountedNowMs, setMountedNowMs] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [firestoreError, setFirestoreError] = useState<string | null>(null);
 
@@ -63,8 +78,6 @@ export function StudentMenuCatalog({
 
   const {
     items: cartItems,
-    selectedSlotKey,
-    setSelectedSlotKey,
     addItem,
     incrementItem,
     decrementItem,
@@ -73,12 +86,18 @@ export function StudentMenuCatalog({
   } = useCartStore();
 
   useEffect(() => {
+    setMountedNowMs(Date.now());
+    const id = window.setInterval(() => setMountedNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
     if (!isAuthenticated) {
       setLoading(false);
       return;
     }
 
-    const unsubscribe = subscribeMenuItems(
+    const unsubscribeMenu = subscribeMenuItems(
       (docs) => {
         setLiveItems(docs);
         setFirestoreError(null);
@@ -90,14 +109,52 @@ export function StudentMenuCatalog({
       }
     );
 
-    return () => unsubscribe();
+    const unsubscribeQueue = subscribeQueueState(
+      (qDoc) => {
+        setQueueState(qDoc);
+      },
+      () => {
+        // Non-blocking fallback to zero-wait estimates if offline
+      }
+    );
+
+    return () => {
+      unsubscribeMenu();
+      unsubscribeQueue();
+    };
   }, [isAuthenticated]);
 
-  const isPreviewFallback = !loading && liveItems.length === 0;
-  const catalogItems: MenuItemDoc[] = useMemo(() => {
-    if (liveItems.length > 0) return liveItems;
-    return sortMenuItems(MENU_SEED_ITEMS.map((seed) => ({ ...seed })));
-  }, [liveItems]);
+  const catalogItems: MenuItemDoc[] = liveItems;
+
+  const catalogMap = useMemo(() => {
+    const map = new Map<string, MenuItemDoc>();
+    for (const item of catalogItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [catalogItems]);
+
+  const resolvedQueue = useMemo(
+    () => resolveEffectiveQueueState(queueState, DEFAULT_MANUAL_ACTIVE_LIMIT),
+    [queueState]
+  );
+
+  const etaContext = useMemo(
+    () => ({
+      kitchenDelayMinutes: resolvedQueue.kitchenDelayMinutes,
+      queueStatus: resolvedQueue.queueStatus,
+      busyReason: resolvedQueue.busyReason,
+      delayNote: resolvedQueue.delayNote,
+      nowMs: mountedNowMs ?? 0,
+    }),
+    [
+      resolvedQueue.kitchenDelayMinutes,
+      resolvedQueue.queueStatus,
+      resolvedQueue.busyReason,
+      resolvedQueue.delayNote,
+      mountedNowMs,
+    ]
+  );
 
   const filteredItems = useMemo(
     () =>
@@ -107,7 +164,6 @@ export function StudentMenuCatalog({
         vegOnly,
         availableNowOnly,
         preBookRecommendedOnly,
-        slotKey: selectedSlotKey,
       }),
     [
       catalogItems,
@@ -116,11 +172,27 @@ export function StudentMenuCatalog({
       vegOnly,
       availableNowOnly,
       preBookRecommendedOnly,
-      selectedSlotKey,
     ]
   );
 
   const cartTotals = useMemo(() => computeCartTotals(cartItems), [cartItems]);
+
+  const cartEta = useMemo(() => {
+    const items = cartItems.map((entry) => {
+      const live = catalogMap.get(entry.itemId);
+      return {
+        itemId: entry.itemId,
+        name: entry.name,
+        prepType: live?.prepType ?? entry.prepType,
+        availabilityStatus: live?.availabilityStatus ?? 'AVAILABLE',
+        qty: entry.qty,
+        batchSize: live?.batchSize ?? entry.batchSize ?? 1,
+        batchTimeMinutes: live?.batchTimeMinutes ?? entry.batchTimeMinutes ?? 5,
+        bufferMinutes: live?.bufferMinutes ?? entry.bufferMinutes ?? 2,
+      };
+    });
+    return calculateCartQueueEta(resolvedQueue.pendingQtyByItem, items, etaContext);
+  }, [cartItems, catalogMap, resolvedQueue.pendingQtyByItem, etaContext]);
 
   const cartQtyMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -131,14 +203,14 @@ export function StudentMenuCatalog({
   }, [cartItems]);
 
   const handleAdd = (item: MenuItemDoc) => {
-    const res = addItem(item, selectedSlotKey);
+    const res = addItem(item);
     if (!res.ok && res.reason) {
       toast.warning(res.reason);
     }
   };
 
   const handleIncrement = (item: MenuItemDoc) => {
-    const effective = getEffectiveItemAvailability(item, selectedSlotKey);
+    const effective = getEffectiveItemAvailability(item, null);
     const maxQty =
       effective.status === 'LIMITED'
         ? (effective.limitedQtyRemaining ?? 0)
@@ -148,6 +220,9 @@ export function StudentMenuCatalog({
       toast.warning(res.reason);
     }
   };
+
+  const busyOrDelayActive =
+    resolvedQueue.queueStatus === 'BUSY' || resolvedQueue.kitchenDelayMinutes > 0;
 
   return (
     <div className="space-y-6 pb-24 md:pb-8">
@@ -167,43 +242,23 @@ export function StudentMenuCatalog({
           </h1>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
             {locale === 'hi'
-              ? 'लाइव उपलब्धता, तैयारी प्रकार और स्लॉट प्री-बुकिंग विकल्पों के साथ।'
-              : 'Live dish availability, prep modes, and 10-minute interval pre-booking tags.'}
+              ? 'लाइव उपलब्धता, रसोई बैच कतार ETA और अग्रिम "समय चाहिए" ऑर्डर विकल्पों के साथ।'
+              : 'Live availability, realtime queue wait ETAs before booking, and advance "Needed by" items.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-col gap-1">
-            <label
-              htmlFor="student-slot-filter"
-              className="text-[11px] font-semibold uppercase tracking-wider text-[var(--mealo-muted)]"
-            >
-              {locale === 'hi' ? 'पिकअप विंडो' : 'Pickup Window'}
-            </label>
-            <select
-              id="student-slot-filter"
-              value={selectedSlotKey ?? ''}
-              onChange={(e) =>
-                setSelectedSlotKey(e.target.value ? e.target.value : null)
+          {cartItems.length > 0 && (
+            <LiveEtaBadge
+              label={
+                cartEta.kind === 'INSTANT'
+                  ? cartEta.rangeText
+                  : `Cart ETA ${cartEta.rangeText}`
               }
-              className="min-h-[44px] rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] px-3 text-sm font-medium text-[var(--mealo-charcoal)] focus:outline-none focus:ring-2 focus:ring-[#2F9E44]"
-            >
-              <option value="">
-                {locale === 'hi' ? 'तुरंत / सामान्य समय' : 'Instant / Overall'}
-              </option>
-              {CAMPUS_INTERVAL_SLOTS.map((slot) => (
-                <option key={slot} value={slot}>
-                  {slot} Slot
-                </option>
-              ))}
-            </select>
-          </div>
+            />
+          )}
 
-          <Button
-            asChild
-            variant="outline"
-            className="mt-auto"
-          >
+          <Button asChild variant="outline">
             <Link href="/student/orders">
               <QrCode className="h-4 w-4 text-[#2F9E44]" />
               <span>{locale === 'hi' ? 'मेरे ऑर्डर' : 'My Orders'}</span>
@@ -214,7 +269,7 @@ export function StudentMenuCatalog({
             type="button"
             variant="accent"
             onClick={() => setCartOpen(true)}
-            className="mt-auto hidden md:inline-flex"
+            className="hidden md:inline-flex"
           >
             <ShoppingBag className="h-4 w-4" />
             <span className="tabular-nums">
@@ -225,15 +280,39 @@ export function StudentMenuCatalog({
         </div>
       </div>
 
-      {isPreviewFallback && (
+      {busyOrDelayActive && (
+        <div
+          role="status"
+          className={`flex items-start gap-2.5 rounded-2xl border p-3.5 text-xs ${
+            resolvedQueue.queueStatus === 'BUSY'
+              ? 'border-[#EF4444]/40 bg-[#EF4444]/10 text-[#B91C1C] dark:text-[#FCA5A5]'
+              : 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#B45309] dark:text-[#FBBF24]'
+          }`}
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="space-y-0.5">
+            <p className="font-heading font-bold text-sm">
+              {resolvedQueue.queueStatus === 'BUSY'
+                ? 'Kitchen Currently Marked Busy by Staff'
+                : `Kitchen Delay Active (+${resolvedQueue.kitchenDelayMinutes} min)`}
+            </p>
+            <p>
+              {resolvedQueue.queueStatus === 'BUSY'
+                ? resolvedQueue.busyReason ||
+                  'Staff temporarily paused new checkouts while clearing active orders.'
+                : resolvedQueue.delayNote ||
+                  'Current prep backlog added an extra delay.'}{' '}
+              {resolvedQueue.kitchenDelayMinutes > 0 &&
+                `All live ETA previews below include +${resolvedQueue.kitchenDelayMinutes} min delay.`}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {firestoreError && (
         <div className="flex items-start gap-2.5 rounded-2xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3.5 text-sm text-[var(--mealo-charcoal)]">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
-          <span>
-            Showing seeded campus menu catalog preview.{' '}
-            {firestoreError
-              ? 'Live Firestore menu sync will reflect updates once synced by Admin.'
-              : 'Live updates appear automatically as soon as Admin initializes the canteen catalog.'}
-          </span>
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+          <span>Unable to sync live menu: {firestoreError}</span>
         </div>
       )}
 
@@ -305,7 +384,7 @@ export function StudentMenuCatalog({
             >
               <Clock className="h-3.5 w-3.5" />
               <span>
-                {locale === 'hi' ? 'प्री-बुक अनुशंसित' : 'Pre-book recommended'}
+                {locale === 'hi' ? 'बैच / अग्रिम' : 'Batch / Advance'}
               </span>
             </button>
           </div>
@@ -355,6 +434,20 @@ export function StudentMenuCatalog({
             </Card>
           ))}
         </div>
+      ) : liveItems.length === 0 ? (
+        <Card className="p-10 text-center space-y-2">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2F9E44]/10 text-[#2F9E44]">
+            <UtensilsCrossed className="h-6 w-6" />
+          </div>
+          <p className="font-heading text-lg font-semibold pt-2">
+            {locale === 'hi' ? 'अभी कोई मेनू आइटम नहीं है' : 'No menu items yet'}
+          </p>
+          <p className="mx-auto max-w-md text-sm text-[var(--mealo-muted)]">
+            {locale === 'hi'
+              ? 'कैंटीन एडमिन द्वारा व्यंजन जोड़ते ही वे लाइव कीमत और ETA के साथ यहाँ दिखेंगे।'
+              : 'Once Canteen Admin publishes dishes, they will appear here with live prices and queue ETAs.'}
+          </p>
+        </Card>
       ) : filteredItems.length === 0 ? (
         <Card className="p-10 text-center">
           <p className="font-heading text-lg font-semibold">
@@ -385,7 +478,7 @@ export function StudentMenuCatalog({
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {filteredItems.map((item) => {
-            const effective = getEffectiveItemAvailability(item, selectedSlotKey);
+            const effective = getEffectiveItemAvailability(item, null);
             const isUnavailable = effective.status === 'UNAVAILABLE';
             const isLimited = effective.status === 'LIMITED';
             const qtyInCart = cartQtyMap.get(item.id) ?? 0;
@@ -396,6 +489,54 @@ export function StudentMenuCatalog({
                 : item.description;
             const prepLabel = getPrepTypeBadgeLabel(item.prepType, locale);
             const preBookLabel = getPreBookingLabel(item.preBookingType, locale);
+
+            const singleUnitEta = calculateItemPreviewEta(
+              resolvedQueue.pendingQtyByItem,
+              {
+                itemId: item.id,
+                name: dishName,
+                prepType: item.prepType,
+                availabilityStatus: effective.status,
+                qty: 1,
+                batchSize: item.batchSize,
+                batchTimeMinutes: item.batchTimeMinutes,
+                bufferMinutes: item.bufferMinutes,
+              },
+              etaContext
+            );
+
+            const stepperEta =
+              qtyInCart > 0
+                ? calculateItemPreviewEta(
+                    resolvedQueue.pendingQtyByItem,
+                    {
+                      itemId: item.id,
+                      name: dishName,
+                      prepType: item.prepType,
+                      availabilityStatus: effective.status,
+                      qty: qtyInCart,
+                      batchSize: item.batchSize,
+                      batchTimeMinutes: item.batchTimeMinutes,
+                      bufferMinutes: item.bufferMinutes,
+                    },
+                    etaContext
+                  )
+                : singleUnitEta;
+
+            const cardEtaLabel =
+              singleUnitEta.kind === 'UNAVAILABLE'
+                ? locale === 'hi'
+                  ? 'अभी उपलब्ध नहीं'
+                  : 'Not available now'
+                : singleUnitEta.kind === 'INSTANT'
+                  ? singleUnitEta.delayMinutes > 0
+                    ? `Instant (+${singleUnitEta.delayMinutes}m delay)`
+                    : locale === 'hi'
+                      ? 'तुरंत तैयार (Instant)'
+                      : 'Instant'
+                  : locale === 'hi'
+                    ? `अभी ऑर्डर करने पर ~${singleUnitEta.midpointMinutes} मि में तैयार`
+                    : `Ready in ~${singleUnitEta.midpointMinutes} min if ordered now`;
 
             return (
               <Card
@@ -423,8 +564,8 @@ export function StudentMenuCatalog({
 
                 <div className="mt-3 flex flex-1 flex-col justify-between gap-3">
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--mealo-muted)]">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--mealo-muted)]">
+                      <span className="inline-flex items-center gap-1.5">
                         <span
                           aria-label="Vegetarian"
                           className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm border border-[#2F9E44]"
@@ -434,17 +575,7 @@ export function StudentMenuCatalog({
                         <span>{getCategoryLabel(item.category, locale)}</span>
                       </span>
 
-                      <Badge
-                        variant={
-                          item.prepType === 'D'
-                            ? 'warning'
-                            : item.prepType === 'A'
-                              ? 'success'
-                              : 'neutral'
-                        }
-                      >
-                        {prepLabel}
-                      </Badge>
+                      <span className="truncate">{prepLabel}</span>
                     </div>
 
                     <div className="flex items-start justify-between gap-2">
@@ -461,6 +592,30 @@ export function StudentMenuCatalog({
                         {dishDesc}
                       </p>
                     )}
+
+                    {/* Location (1): Menu card live ETA preview */}
+                    <div className="pt-0.5 space-y-1">
+                      <LiveEtaBadge
+                        label={cardEtaLabel}
+                        unavailable={isUnavailable}
+                        size="xs"
+                        className="w-fit whitespace-normal text-left"
+                      />
+                      {!isUnavailable && busyOrDelayActive && (
+                        <p className="text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
+                          {resolvedQueue.queueStatus === 'BUSY'
+                            ? 'Kitchen Busy'
+                            : ''}
+                          {resolvedQueue.queueStatus === 'BUSY' &&
+                          resolvedQueue.kitchenDelayMinutes > 0
+                            ? ' · '
+                            : ''}
+                          {resolvedQueue.kitchenDelayMinutes > 0
+                            ? `+${resolvedQueue.kitchenDelayMinutes}m kitchen delay added`
+                            : ''}
+                        </p>
+                      )}
+                    </div>
 
                     <div className="pt-0.5 text-xs font-medium">
                       <span
@@ -481,15 +636,12 @@ export function StudentMenuCatalog({
                         {locale === 'hi'
                           ? `केवल ${effective.limitedQtyRemaining} शेष`
                           : `Only ${effective.limitedQtyRemaining} left`}
-                        {effective.isSlotOverride && selectedSlotKey
-                          ? ` (${selectedSlotKey})`
-                          : ''}
                       </p>
                     )}
                   </div>
 
-                  {/* Add-to-cart / Stepper */}
-                  <div className="pt-1">
+                  {/* Add-to-cart / Stepper + Location (2): Live Stepper ETA */}
+                  <div className="pt-1 space-y-1.5">
                     {isUnavailable ? (
                       <Button
                         type="button"
@@ -509,27 +661,43 @@ export function StudentMenuCatalog({
                         <span>{locale === 'hi' ? 'कार्ट में जोड़ें' : 'Add to Cart'}</span>
                       </Button>
                     ) : (
-                      <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#2F9E44] bg-[#2F9E44]/8 px-2">
-                        <button
-                          type="button"
-                          aria-label={`Decrease quantity of ${item.name}`}
-                          onClick={() => decrementItem(item.id)}
-                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
-                        >
-                          <Minus className="h-4 w-4" />
-                        </button>
-                        <span className="font-heading text-sm font-bold text-[#2F9E44] tabular-nums">
-                          {qtyInCart}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Increase quantity of ${item.name}`}
-                          onClick={() => handleIncrement(item)}
-                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
-                      </div>
+                      <>
+                        <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#2F9E44] bg-[#2F9E44]/8 px-2">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity of ${item.name}`}
+                            onClick={() => decrementItem(item.id)}
+                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
+                          >
+                            <Minus className="h-4 w-4" />
+                          </button>
+                          <span className="font-heading text-sm font-bold text-[#2F9E44] tabular-nums">
+                            {qtyInCart}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase quantity of ${item.name}`}
+                            onClick={() => handleIncrement(item)}
+                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <LiveEtaBadge
+                            size="xs"
+                            label={
+                              stepperEta.kind === 'INSTANT'
+                                ? stepperEta.rangeText
+                                : mountedNowMs
+                                  ? `Qty ${qtyInCart}: ${stepperEta.rangeText} · by ${stepperEta.expectedClockText}`
+                                  : `Qty ${qtyInCart}: ${stepperEta.rangeText}`
+                            }
+                            className="w-full justify-center"
+                          />
+                        </div>
+                      </>
                     )}
                   </div>
                 </div>
@@ -539,14 +707,23 @@ export function StudentMenuCatalog({
         </div>
       )}
 
-      {/* Sticky Mobile Cart Bar (<= 15% mobile height) */}
+      {/* Sticky Mobile Cart Bar (<= 15% mobile height) with Live Cart Summary ETA */}
       {cartTotals.totalQty > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--mealo-border)] bg-[var(--mealo-surface)]/95 px-4 py-2.5 backdrop-blur-md shadow-lg md:hidden">
           <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[var(--mealo-muted)]">
-                {selectedSlotKey ? `Slot ${selectedSlotKey}` : 'Instant / Cart'}
-              </p>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2">
+                <LiveEtaBadge
+                  size="xs"
+                  label={
+                    cartEta.kind === 'INSTANT'
+                      ? cartEta.rangeText
+                      : mountedNowMs
+                        ? `${cartEta.rangeText} · by ${cartEta.expectedClockText}`
+                        : cartEta.rangeText
+                  }
+                />
+              </div>
               <p className="font-heading text-base font-bold text-[var(--mealo-charcoal)] tabular-nums">
                 {cartTotals.totalQty}{' '}
                 {cartTotals.totalQty === 1 ? 'item' : 'items'} ·{' '}
@@ -561,7 +738,7 @@ export function StudentMenuCatalog({
         </div>
       )}
 
-      {/* Cart Drawer / Modal */}
+      {/* Cart Drawer / Modal — Location (2) & (3): Stepper ETA + Cart Summary ETA */}
       <Dialog open={cartOpen} onOpenChange={setCartOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
@@ -570,9 +747,9 @@ export function StudentMenuCatalog({
               <span>{locale === 'hi' ? 'आपका मीलो कार्ट' : 'Your Mealo Cart'}</span>
             </DialogTitle>
             <DialogDescription>
-              {selectedSlotKey
-                ? `Selected pickup window: ${selectedSlotKey}`
-                : 'Instant counter order or select a 10-minute interval slot above.'}
+              {cartTotals.requiresAdvanceApproval
+                ? 'Cart contains an Advance-only dish. Pick a Needed-by time at checkout.'
+                : 'Live ETA updates automatically with kitchen queue activity.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -584,61 +761,124 @@ export function StudentMenuCatalog({
             </div>
           ) : (
             <div className="space-y-4">
-              {cartTotals.requiresPreBook && (
+              {cartTotals.requiresAdvanceApproval && (
                 <div className="rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3 text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
-                  Cart includes an Advance Pre-Book item (Type D). Select a campus interval slot at checkout.
+                  Cart includes an Advance-only item (Type D). Select a &ldquo;Needed by&rdquo; time at checkout for Staff/Admin approval.
                 </div>
               )}
 
               <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
-                {cartItems.map((entry) => (
-                  <div
-                    key={entry.itemId}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm truncate">
-                        {locale === 'hi' ? entry.nameHi : entry.name}
-                      </p>
-                      <p className="text-xs font-semibold text-[#FF8A3D] tabular-nums">
-                        ₹{entry.price} × {entry.qty} = ₹{entry.price * entry.qty}
-                      </p>
-                    </div>
+                {cartItems.map((entry) => {
+                  const live = catalogMap.get(entry.itemId);
+                  const effectiveStatus = live
+                    ? getEffectiveItemAvailability(live, null).status
+                    : 'AVAILABLE';
+                  const entryEta = calculateItemPreviewEta(
+                    resolvedQueue.pendingQtyByItem,
+                    {
+                      itemId: entry.itemId,
+                      name: entry.name,
+                      prepType: live?.prepType ?? entry.prepType,
+                      availabilityStatus: effectiveStatus,
+                      qty: entry.qty,
+                      batchSize: live?.batchSize ?? entry.batchSize ?? 1,
+                      batchTimeMinutes:
+                        live?.batchTimeMinutes ?? entry.batchTimeMinutes ?? 5,
+                      bufferMinutes:
+                        live?.bufferMinutes ?? entry.bufferMinutes ?? 2,
+                    },
+                    etaContext
+                  );
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={`Decrease ${entry.name}`}
-                        onClick={() => decrementItem(entry.itemId)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="w-6 text-center text-sm font-bold tabular-nums">
-                        {entry.qty}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Increase ${entry.name}`}
-                        onClick={() => {
-                          const res = incrementItem(entry.itemId);
-                          if (!res.ok && res.reason) toast.warning(res.reason);
-                        }}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${entry.name}`}
-                        onClick={() => removeItem(entry.itemId)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#EF4444] hover:bg-[#EF4444]/10"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                  return (
+                    <div
+                      key={entry.itemId}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-semibold text-sm truncate">
+                          {locale === 'hi' ? entry.nameHi : entry.name}
+                        </p>
+                        <p className="text-xs font-semibold text-[#FF8A3D] tabular-nums">
+                          ₹{entry.price} × {entry.qty} = ₹{entry.price * entry.qty}
+                        </p>
+                        <LiveEtaBadge
+                          size="xs"
+                          unavailable={entryEta.kind === 'UNAVAILABLE'}
+                          label={entryEta.rangeText}
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${entry.name}`}
+                          onClick={() => decrementItem(entry.itemId)}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="w-6 text-center text-sm font-bold tabular-nums">
+                          {entry.qty}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase ${entry.name}`}
+                          onClick={() => {
+                            const maxQty =
+                              effectiveStatus === 'LIMITED'
+                                ? (live?.limitedQtyRemaining ?? 0)
+                                : undefined;
+                            const res = incrementItem(entry.itemId, maxQty);
+                            if (!res.ok && res.reason) toast.warning(res.reason);
+                          }}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${entry.name}`}
+                          onClick={() => removeItem(entry.itemId)}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#EF4444] hover:bg-[#EF4444]/10"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
+              </div>
+
+              {/* Cart Summary Live ETA Box */}
+              <div className="rounded-xl border border-[#2F9E44]/25 bg-[#DCFCE7]/40 p-3 space-y-1.5 dark:bg-[#22C55E]/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#15803D] dark:text-[#86EFAC]">
+                    Live Cart ETA (Longest Dish)
+                  </span>
+                  <LiveEtaBadge
+                    label={
+                      cartEta.kind === 'INSTANT'
+                        ? cartEta.rangeText
+                        : mountedNowMs
+                          ? `${cartEta.rangeText} (by ${cartEta.expectedClockText})`
+                          : cartEta.rangeText
+                    }
+                  />
+                </div>
+                {busyOrDelayActive && (
+                  <p className="text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
+                    {resolvedQueue.queueStatus === 'BUSY'
+                      ? 'Kitchen is currently marked Busy. '
+                      : ''}
+                    {resolvedQueue.kitchenDelayMinutes > 0
+                      ? `Includes +${resolvedQueue.kitchenDelayMinutes} min kitchen delay.`
+                      : ''}
+                  </p>
+                )}
+                <p className="text-[11px] text-[var(--mealo-muted)]">
+                  Estimate only — only kitchen staff can mark an order Ready.
+                </p>
               </div>
 
               <div className="flex items-center justify-between border-t border-[var(--mealo-border)] pt-3">

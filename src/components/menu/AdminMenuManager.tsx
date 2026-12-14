@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Database,
   Edit3,
@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Star,
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -38,6 +39,7 @@ import {
 import {
   adminDeleteMenuItem,
   adminSaveMenuItem,
+  adminToggleMenuFeatured,
   seedMenuItems,
   subscribeMenuAuditLogs,
   subscribeMenuItems,
@@ -76,6 +78,7 @@ function createEmptyForm(): MenuItemFormInput {
     availabilityStatus: 'AVAILABLE',
     limitedQtyRemaining: undefined,
     isVeg: true,
+    featured: false,
     imageKeyword: '',
     imageUrl: '/images/menu/dish_masala_dosa_1796816231992.jpg',
     calories: 250,
@@ -104,6 +107,7 @@ function toFormInput(item: MenuItemDoc): MenuItemFormInput {
     availabilityStatus: item.availabilityStatus,
     limitedQtyRemaining: item.limitedQtyRemaining,
     isVeg: item.isVeg,
+    featured: Boolean(item.featured),
     imageKeyword: item.imageKeyword,
     imageUrl: item.imageUrl,
     calories: item.calories,
@@ -115,7 +119,6 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
   const [auditLogs, setAuditLogs] = useState<AuditLogDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
-  const autoSeededRef = useRef(false);
 
   const [selectedCategory, setSelectedCategory] = useState<'All' | MenuCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -127,37 +130,13 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-
-  const { uid: actorUid, name: actorName, role: actorRole } = actor;
+  const [featuringId, setFeaturingId] = useState<string | null>(null);
 
   useEffect(() => {
-    const stableActor: MenuActor = {
-      uid: actorUid,
-      name: actorName,
-      role: actorRole,
-    };
-
     const unsubMenu = subscribeMenuItems(
       (docs) => {
         setItems(docs);
         setLoading(false);
-
-        if (docs.length === 0 && !autoSeededRef.current) {
-          autoSeededRef.current = true;
-          setSeeding(true);
-          seedMenuItems(stableActor, { overwriteExisting: false })
-            .then((res) => {
-              if (res.seededCount > 0) {
-                toast.success(`Seeded ${res.seededCount} vegetarian canteen items`);
-              }
-            })
-            .catch((err) => {
-              toast.error('Auto-seed failed', {
-                description: err instanceof Error ? err.message : 'Unable to seed menu.',
-              });
-            })
-            .finally(() => setSeeding(false));
-        }
       },
       (err) => {
         toast.error('Failed to load menu items', { description: err.message });
@@ -174,7 +153,7 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
       unsubMenu();
       unsubLogs();
     };
-  }, [actorUid, actorName, actorRole]);
+  }, []);
 
   const filteredItems = useMemo(
     () =>
@@ -259,6 +238,30 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
     }
   };
 
+  const handleToggleFeatured = async (item: MenuItemDoc) => {
+    setFeaturingId(item.id);
+    try {
+      const nextFeatured = !item.featured;
+      await adminToggleMenuFeatured({
+        item,
+        allItems: items,
+        featured: nextFeatured,
+        actor,
+      });
+      toast.success(
+        nextFeatured
+          ? `${item.name} is now featured on the landing hero`
+          : `Removed ${item.name} from hero highlight`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to update hero highlight.';
+      toast.error('Feature update failed', { description: msg });
+    } finally {
+      setFeaturingId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Primary Controls */}
@@ -268,7 +271,7 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
             Admin Menu Management
           </h1>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-            Full control over INR pricing, prep type (A/B/C/D), batch timing, slot capacity, cutoff rules, and seed catalog ({items.length} items live).
+            Full control over INR pricing, prep type (A/B/C/D), batch timing, cutoff rules, and seed catalog ({items.length} items live).
           </p>
         </div>
 
@@ -411,6 +414,25 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
             </div>
           )}
         </Card>
+      ) : filteredItems.length === 0 ? (
+        <Card className="p-10 text-center space-y-3">
+          <p className="font-heading text-lg font-bold">
+            {items.length === 0 ? 'No menu items yet' : 'No matching items'}
+          </p>
+          <p className="mx-auto max-w-md text-sm text-[var(--mealo-muted)]">
+            {items.length === 0
+              ? 'Add your first vegetarian canteen dish manually or load the 28-item starter catalog using the buttons above.'
+              : 'Clear the search box or switch category tabs to view all live dishes.'}
+          </p>
+          {items.length === 0 && (
+            <div className="pt-1">
+              <Button type="button" onClick={openCreateModal}>
+                <Plus className="h-4 w-4" />
+                <span>Add Menu Item</span>
+              </Button>
+            </div>
+          )}
+        </Card>
       ) : (
         <div className="space-y-3">
           {filteredItems.map((item) => (
@@ -448,6 +470,9 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                         ? `LIMITED (${item.limitedQtyRemaining})`
                         : item.availabilityStatus}
                     </Badge>
+                    {item.featured && (
+                      <Badge variant="info">Featured Hero</Badge>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--mealo-muted)] tabular-nums">
@@ -468,7 +493,21 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant={item.featured ? 'accent' : 'outline'}
+                  size="sm"
+                  disabled={featuringId === item.id}
+                  onClick={() => handleToggleFeatured(item)}
+                >
+                  {featuringId === item.id ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Star className="h-4 w-4" />
+                  )}
+                  <span>{item.featured ? 'Featured' : 'Feature Hero'}</span>
+                </Button>
                 <Button
                   type="button"
                   variant="outline"
@@ -589,7 +628,7 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="item-prebook">Pre-Booking Policy</Label>
+                <Label htmlFor="item-prebook">Ordering Policy</Label>
                 <select
                   id="item-prebook"
                   value={form.preBookingType}
@@ -601,10 +640,10 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                   }
                   className="min-h-[44px] w-full rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] px-3 text-sm"
                 >
-                  <option value="no">No pre-booking needed</option>
-                  <option value="optional">Pre-book optional</option>
-                  <option value="recommended">Pre-book recommended</option>
-                  <option value="required">Pre-book required</option>
+                  <option value="no">Instant only</option>
+                  <option value="optional">Instant / batch</option>
+                  <option value="recommended">Popular batch dish</option>
+                  <option value="required">Advance &ldquo;Needed by&rdquo; required</option>
                 </select>
               </div>
 
@@ -663,7 +702,7 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                   }
                   className="min-h-[44px] w-full rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] px-3 text-sm"
                 >
-                  <option value="slot">Per 10-min Slot Capacity</option>
+                  <option value="slot">Queue Batch Capacity</option>
                   <option value="dailyLimit">Daily Limit (Advance)</option>
                   <option value="stock">Ready Stock</option>
                 </select>
@@ -689,7 +728,7 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  <Label htmlFor="item-slot-cap">Slot / Stock Capacity</Label>
+                  <Label htmlFor="item-slot-cap">Queue / Stock Capacity</Label>
                   <Input
                     id="item-slot-cap"
                     type="number"
@@ -718,7 +757,7 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                   }
                   className="min-h-[44px] w-full rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] px-3 text-sm"
                 >
-                  <option value="minutes">Minutes before slot</option>
+                  <option value="minutes">Minutes before kitchen prep</option>
                   <option value="instant">Instant (No cutoff / ready)</option>
                 </select>
               </div>
@@ -812,6 +851,18 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                   }
                 />
               </div>
+
+              <label className="flex items-center gap-2.5 text-sm font-medium sm:col-span-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.featured)}
+                  onChange={(e) =>
+                    setForm({ ...form, featured: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-[var(--mealo-border)] text-[#2F9E44]"
+                />
+                <span>Feature this dish on the landing page hero card</span>
+              </label>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

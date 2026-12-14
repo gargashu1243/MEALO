@@ -53,6 +53,14 @@ export interface UserDoc {
   updatedAt: Timestamp;
 }
 
+export interface PublicMetricsDoc {
+  id: string;
+  totalOrders: number;
+  readyOrdersCount: number;
+  totalReadyMinutes: number;
+  updatedAt: Timestamp;
+}
+
 export interface StudentDoc {
   uid: string;
   name: string;
@@ -133,6 +141,7 @@ export interface MenuItemDoc {
   limitedQtyRemaining?: number;
   slotAvailability?: Record<string, SlotItemAvailability>;
   isVeg: boolean;
+  featured?: boolean;
   imageKeyword: string;
   imageUrl: string;
   calories?: number;
@@ -176,14 +185,25 @@ export interface CanteenSettingsDoc {
   staffUndoSeconds: number;
   alertThreshold80: number;
   alertThreshold100: number;
+  manualActiveLimit?: number;
   defaultSlotCapacity?: number;
+  defaultBatchTimeMinutes?: number;
+  defaultCancelCutoffMinutes?: number;
+  refundPercent?: number;
+  shift1Start?: string;
+  shift1End?: string;
+  shift2Start?: string;
+  shift2End?: string;
+  emergencyOrdersPaused?: boolean;
   shift1Windows?: SlotWindowConfig[];
   shift2Windows?: SlotWindowConfig[];
   updatedBy: string;
   updatedAt: Timestamp;
 }
 
-export type OrderMode = 'INSTANT' | 'PRE_ORDER';
+export type OrderMode = 'INSTANT' | 'ADVANCE' | 'PRE_ORDER';
+export type AdvanceApprovalStatus = 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+export type QueueStatus = 'ACCEPTING' | 'BUSY';
 export type OrderChannel = 'ONLINE' | 'WALK_IN';
 export type PaymentMethod =
   | 'CAMPUS_WALLET'
@@ -227,6 +247,11 @@ export interface OrderDoc {
   refundId?: string;
   refundStatus?: RefundStatus;
   cancellationRequestId?: string;
+  neededByTime?: Timestamp;
+  advanceApprovalStatus?: AdvanceApprovalStatus;
+  advanceApprovedBy?: string;
+  advanceApprovedAt?: Timestamp;
+  advanceRejectionNote?: string;
   slotId?: string;
   slotStartTime?: Timestamp;
   slotEndTime?: Timestamp;
@@ -260,6 +285,7 @@ export interface PaymentHoldDoc {
   mode: OrderMode;
   shift: CampusShift;
   slotId?: string;
+  neededByTime?: Timestamp;
   items: OrderItemSnapshot[];
   totalAmount: number;
   status: PaymentHoldStatus;
@@ -304,7 +330,8 @@ export type PaymentRecordStatus =
   | 'PAID'
   | 'PENDING_COUNTER'
   | 'REFUNDED'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'FAILED';
 
 export interface PaymentDoc {
   id: string;
@@ -377,6 +404,13 @@ export interface QueueStateDoc {
   id: string;
   activeOrderCount: number;
   totalPendingPrepMinutes: number;
+  pendingQtyByItem?: Record<string, number>;
+  queueStatus?: QueueStatus;
+  busyReason?: string;
+  manualActiveLimit?: number;
+  kitchenDelayMinutes?: number;
+  delayNote?: string;
+  statusUpdatedBy?: string;
   updatedAt: Timestamp;
 }
 
@@ -565,6 +599,22 @@ export interface CounterDisplayDoc {
   status: 'READY' | 'PICKED_UP' | 'CANCELLED' | 'EXPIRED';
   readyAt: Timestamp;
   expiresAt?: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type AnnouncementSeverity = 'INFO' | 'WARNING' | 'EMERGENCY';
+export type AnnouncementTargetRole = 'ALL' | 'student' | 'staff' | 'collector';
+
+export interface AnnouncementDoc {
+  id: string;
+  title: string;
+  message: string;
+  severity: AnnouncementSeverity;
+  targetRole: AnnouncementTargetRole;
+  active: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
   updatedAt: Timestamp;
 }
 

@@ -30,8 +30,8 @@ export function Navbar() {
 
   const navItems = [
     { href: menuHref, label: t('menu') },
-    { href: '/#skip-queue', label: t('skipQueue') },
-    { href: '/#pre-order', label: t('preOrder') },
+    { href: '/#live-eta', label: t('liveEta') },
+    { href: '/#live-status', label: t('orderFlow') },
     { href: '/#green-campus', label: t('greenCampus') },
   ];
 
@@ -43,6 +43,24 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-[var(--mealo-border)] bg-[var(--mealo-cream)]/90 backdrop-blur-md">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(e) => {
+          const target =
+            document.getElementById('main-content') ??
+            document.querySelector('main');
+          if (target) {
+            e.preventDefault();
+            if (!target.hasAttribute('tabindex')) {
+              target.setAttribute('tabindex', '-1');
+            }
+            target.focus();
+          }
+        }}
+      >
+        Skip to main content
+      </a>
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:gap-8 lg:px-8">
         {/* Zone 1: Wordmark */}
         <Link

@@ -71,8 +71,8 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: Record<
     eventType: 'PLACED',
     labelEn: 'Order Placed',
     labelHi: 'ऑर्डर दर्ज',
-    descriptionEn: 'Sent immediately when an instant or pre-order is confirmed.',
-    descriptionHi: 'तुरंत या प्री-ऑर्डर कन्फर्म होते ही भेजा जाता है।',
+    descriptionEn: 'Sent immediately when an instant or advance order is confirmed.',
+    descriptionHi: 'तुरंत या अग्रिम ऑर्डर कन्फर्म होते ही भेजा जाता है।',
     mandatory: false,
     defaultTargetRole: 'user',
     placeholders: ['tokenNumber', 'mode', 'totalAmount', 'etaText'],
@@ -135,18 +135,18 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: Record<
     labelEn: '10-Min Pickup Reminder',
     labelHi: '10-मिनट पिकअप रिमाइंडर',
     descriptionEn:
-      'Sent 10 minutes before your scheduled 10-minute pre-order pickup window.',
+      'Sent 10 minutes before your scheduled advance pickup time.',
     descriptionHi:
-      'आपके 10-मिनट प्री-ऑर्डर पिकअप स्लॉट से 10 मिनट पहले भेजा जाता है।',
+      'आपके निर्धारित अग्रिम पिकअप समय से 10 मिनट पहले भेजा जाता है।',
     mandatory: false,
     defaultTargetRole: 'user',
     placeholders: ['tokenNumber', 'slotTime'],
     titleEn: '10-Min Pickup Reminder · {{tokenNumber}}',
     titleHi: '10-मिनट पिकअप रिमाइंडर · {{tokenNumber}}',
     bodyEn:
-      'Your pre-order slot {{slotTime}} starts in ~10 minutes. Head near the canteen counter.',
+      'Your advance pickup ({{slotTime}}) is in ~10 minutes. Head near the canteen counter.',
     bodyHi:
-      'आपका प्री-ऑर्डर स्लॉट {{slotTime}} लगभग 10 मिनट में शुरू होगा। कैंटीन काउंटर के पास पहुँचें।',
+      'आपका अग्रिम पिकअप समय ({{slotTime}}) लगभग 10 मिनट में है। कैंटीन काउंटर के पास पहुँचें।',
   },
   PICKED_UP: {
     eventType: 'PICKED_UP',

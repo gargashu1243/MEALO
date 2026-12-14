@@ -27,11 +27,11 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: 'Mealo - Smart & Sustainable College Canteen',
   description:
-    'Smart & Sustainable College Canteen Management System with instant and 10-minute pre-order slots, live kitchen workflow, QR pickup tokens, and eco waste analytics.',
+    'Smart & Sustainable College Canteen Management System with live FCFS queue ETAs, Advance Needed-by orders, live kitchen workflow, QR pickup tokens, and eco waste analytics.',
   openGraph: {
     title: 'Mealo - Smart & Sustainable College Canteen',
     description:
-      'Smart & Sustainable College Canteen Management System with instant and 10-minute pre-order slots, live kitchen workflow, QR pickup tokens, and eco waste analytics.',
+      'Smart & Sustainable College Canteen Management System with live FCFS queue ETAs, Advance Needed-by orders, live kitchen workflow, QR pickup tokens, and eco waste analytics.',
     type: 'website',
   },
   appleWebApp: {

@@ -7,11 +7,15 @@ export interface SlotAllocation {
 }
 
 /**
- * Reserves 20% of each 10-minute slot for walk-in students.
+ * Reserves configurable % (default 20%) of each slot for walk-in students.
  */
-export function calculateSlotAllocation(totalCapacity: number): SlotAllocation {
+export function calculateSlotAllocation(
+  totalCapacity: number,
+  walkInReservePercent: number = 20
+): SlotAllocation {
   const safeTotal = Math.max(1, Math.floor(totalCapacity));
-  const walkInReserveCount = Math.ceil(safeTotal * 0.2);
+  const safePercent = Math.max(0, Math.min(50, Math.round(walkInReservePercent)));
+  const walkInReserveCount = Math.ceil(safeTotal * (safePercent / 100));
   const onlineCapacity = Math.max(0, safeTotal - walkInReserveCount);
   return {
     totalCapacity: safeTotal,
@@ -109,20 +113,23 @@ export function inferShiftFromStartTime(startTime: string): CampusShiftNum {
 
 export function expandWindowToTenMinSlots(
   dateKey: string,
-  windowRule: ShiftWindowRule
+  windowRule: ShiftWindowRule,
+  intervalMinutes: number = 10,
+  walkInReservePercent: number = 20
 ): MaterializedSlot[] {
   const startMin = timeToMinutes(windowRule.startTime);
   const endMin = timeToMinutes(windowRule.endTime);
+  const safeInterval = Math.max(5, Math.min(60, Math.floor(intervalMinutes) || 10));
   if (!Number.isFinite(startMin) || !Number.isFinite(endMin) || endMin <= startMin) {
     return [];
   }
 
-  const allocation = calculateSlotAllocation(windowRule.capacity);
+  const allocation = calculateSlotAllocation(windowRule.capacity, walkInReservePercent);
   const results: MaterializedSlot[] = [];
 
-  for (let cursor = startMin; cursor + 10 <= endMin; cursor += 10) {
+  for (let cursor = startMin; cursor + safeInterval <= endMin; cursor += safeInterval) {
     const startTime = minutesToTime(cursor);
-    const endTime = minutesToTime(cursor + 10);
+    const endTime = minutesToTime(cursor + safeInterval);
     results.push({
       id: buildSlotId(dateKey, startTime),
       date: dateKey,
@@ -147,6 +154,8 @@ export function mergeShiftSlots(params: {
   dateKey: string;
   shift: CampusShiftNum;
   windows: ShiftWindowRule[];
+  intervalMinutes?: number;
+  walkInReservePercent?: number;
   persistedSlots: Array<{
     id: string;
     date: string;
@@ -163,10 +172,17 @@ export function mergeShiftSlots(params: {
   }>;
 }): MaterializedSlot[] {
   const byId = new Map<string, MaterializedSlot>();
+  const intervalMinutes = params.intervalMinutes ?? 10;
+  const walkInReservePercent = params.walkInReservePercent ?? 20;
 
   for (const w of params.windows) {
     if (w.shift !== params.shift) continue;
-    for (const generated of expandWindowToTenMinSlots(params.dateKey, w)) {
+    for (const generated of expandWindowToTenMinSlots(
+      params.dateKey,
+      w,
+      intervalMinutes,
+      walkInReservePercent
+    )) {
       byId.set(generated.id, generated);
     }
   }

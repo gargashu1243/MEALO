@@ -21,28 +21,20 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  getLocalDateKey,
-  mergeShiftSlots,
-  type CampusShiftNum,
-  type MaterializedSlot,
-} from '@/lib/domain/slots';
+import { type CampusShiftNum } from '@/lib/domain/slots';
+import { calculateCartQueueEta } from '@/lib/domain/scheduling';
 import {
   staffCreateWalkInOrder,
   staffVerifyQrAndHandover,
   type StaffActor,
 } from '@/lib/firebase/kitchenService';
-import {
-  getEffectiveShiftWindows,
-  subscribeCanteenSettings,
-  subscribeDateSlots,
-} from '@/lib/firebase/slotService';
+import { subscribeQueueState } from '@/lib/firebase/orderService';
+import { resolveEffectiveQueueState } from '@/lib/firebase/queueHelpers';
 import type {
-  CanteenSettingsDoc,
   MenuItemDoc,
   OrderDoc,
   OrderItemSnapshot,
-  TimeSlotDoc,
+  QueueStateDoc,
 } from '@/types/firestore';
 
 interface BarcodeDetectorResult {
@@ -74,7 +66,15 @@ export function StaffQrAndWalkInPanel({
   menuItems: MenuItemDoc[];
   defaultShift: CampusShiftNum;
 }) {
-  const dateKey = useMemo(() => getLocalDateKey(), []);
+  // Walk-In Order Entry State
+  const [customerName, setCustomerName] = useState('Walk-in Guest');
+  const [walkInShift, setWalkInShift] = useState<CampusShiftNum>(defaultShift);
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI'>('CASH');
+  const [itemSearch, setItemSearch] = useState('');
+  const [walkInQtys, setWalkInQtys] = useState<Record<string, number>>({});
+  const [submittingWalkIn, setSubmittingWalkIn] = useState(false);
+  const [lastIssuedToken, setLastIssuedToken] = useState<string | null>(null);
+
   const [qrInput, setQrInput] = useState('');
   const [verifyingQr, setVerifyingQr] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
@@ -82,27 +82,11 @@ export function StaffQrAndWalkInPanel({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  // Walk-In Order Entry State
-  const [customerName, setCustomerName] = useState('Walk-in Guest');
-  const [walkInShift, setWalkInShift] = useState<CampusShiftNum>(defaultShift);
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI'>('CASH');
-  const [selectedSlotId, setSelectedSlotId] = useState<string>('');
-  const [itemSearch, setItemSearch] = useState('');
-  const [walkInQtys, setWalkInQtys] = useState<Record<string, number>>({});
-  const [submittingWalkIn, setSubmittingWalkIn] = useState(false);
-  const [lastIssuedToken, setLastIssuedToken] = useState<string | null>(null);
-
-  const [settings, setSettings] = useState<CanteenSettingsDoc | null>(null);
-  const [persistedSlots, setPersistedSlots] = useState<TimeSlotDoc[]>([]);
+  const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
 
   useEffect(() => {
-    const unsubSettings = subscribeCanteenSettings(setSettings, () => {});
-    const unsubSlots = subscribeDateSlots(dateKey, setPersistedSlots, () => {});
-    return () => {
-      unsubSettings();
-      unsubSlots();
-    };
-  }, [dateKey]);
+    return subscribeQueueState(setQueueState, () => {});
+  }, []);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -208,22 +192,6 @@ export function StaffQrAndWalkInPanel({
     [orders]
   );
 
-  const shiftSlots: MaterializedSlot[] = useMemo(() => {
-    const eff = getEffectiveShiftWindows(settings);
-    const activeWindows = walkInShift === 1 ? eff.shift1 : eff.shift2;
-    return mergeShiftSlots({
-      dateKey,
-      shift: walkInShift,
-      windows: activeWindows,
-      persistedSlots,
-    });
-  }, [dateKey, walkInShift, settings, persistedSlots]);
-
-  const selectedSlot = useMemo(
-    () => shiftSlots.find((s) => s.id === selectedSlotId) ?? null,
-    [shiftSlots, selectedSlotId]
-  );
-
   const availableItems = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
     return menuItems.filter(
@@ -261,6 +229,11 @@ export function StaffQrAndWalkInPanel({
     [walkInItemsSnapshot]
   );
 
+  const liveQueueEta = useMemo(() => {
+    const resolved = resolveEffectiveQueueState(queueState);
+    return calculateCartQueueEta(resolved.pendingQtyByItem, walkInItemsSnapshot);
+  }, [queueState, walkInItemsSnapshot]);
+
   const handleSubmitWalkIn = async () => {
     if (walkInItemsSnapshot.length === 0) {
       toast.error('Tap + on one or more dishes for the walk-in guest.');
@@ -275,14 +248,13 @@ export function StaffQrAndWalkInPanel({
         shift: walkInShift,
         items: walkInItemsSnapshot,
         paymentMethod,
-        slot: selectedSlot,
         actor,
       });
       setLastIssuedToken(res.tokenNumber);
       setWalkInQtys({});
       setCustomerName('Walk-in Guest');
       toast.success(`Walk-in Order Created: ${res.tokenNumber}`, {
-        description: `Paid via ${paymentMethod} · Added to Preparing queue.`,
+        description: `Paid via ${paymentMethod} · Added to FCFS queue.`,
       });
     } catch (err) {
       const msg =
@@ -452,7 +424,6 @@ export function StaffQrAndWalkInPanel({
                 onChange={(e) => {
                   const s = Number(e.target.value) === 2 ? 2 : 1;
                   setWalkInShift(s);
-                  setSelectedSlotId('');
                 }}
                 className="min-h-[44px] w-full rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] px-3 text-sm font-medium"
               >
@@ -462,21 +433,12 @@ export function StaffQrAndWalkInPanel({
             </div>
 
             <div className="space-y-1">
-              <Label htmlFor="walkin-slot">Target Window</Label>
-              <select
-                id="walkin-slot"
-                value={selectedSlotId}
-                onChange={(e) => setSelectedSlotId(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] px-3 text-sm font-medium"
-              >
-                <option value="">Instant Counter</option>
-                {shiftSlots.map((slot) => (
-                  <option key={slot.id} value={slot.id}>
-                    {slot.startTime}–{slot.endTime} (Walk-ins {slot.walkInCount}/
-                    {slot.walkInReserveCount})
-                  </option>
-                ))}
-              </select>
+              <Label>FCFS Queue ETA</Label>
+              <div className="flex min-h-[44px] items-center rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] px-3 text-sm font-semibold tabular-nums text-[#2F9E44]">
+                {walkInItemsSnapshot.length > 0
+                  ? `${liveQueueEta.minMinutes}–${liveQueueEta.maxMinutes} min`
+                  : 'Select items below'}
+              </div>
             </div>
           </div>
 

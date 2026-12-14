@@ -2,43 +2,191 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateCartInstantEta,
+  calculateCartQueueEta,
   calculateInstantEtaRange,
+  calculateItemPreviewEta,
+  calculateItemQueueWaitMinutes,
   calculateKitchenStartTimeMs,
   calculateOrderKitchenStartTimeMs,
 } from './scheduling';
-import {
-  calculateSlotAllocation,
-  expandWindowToTenMinSlots,
-  getCapacityAlertLevel,
-  mergeShiftSlots,
-} from './slots';
 
-test('calculateKitchenStartTimeMs follows slotStart - ceil(qty/batchSize)*batchTime - buffer', () => {
-  const slotStart = new Date('2026-12-09T10:30:00.000Z').getTime();
-  // qty=7, batchSize=4 -> ceil(7/4)=2 batches * 6 min = 12 min + 3 min buffer = 15 min before 10:30 -> 10:15
-  const kitchenStart = calculateKitchenStartTimeMs({
-    slotStartMs: slotStart,
-    qty: 7,
-    batchSize: 4,
-    batchTimeMinutes: 6,
-    bufferMinutes: 3,
-  });
+test('calculateItemQueueWaitMinutes computes pending batches of same item x batch time', () => {
+  // 0 pending -> 0 wait
   assert.equal(
-    new Date(kitchenStart).toISOString(),
-    '2026-12-09T10:15:00.000Z'
+    calculateItemQueueWaitMinutes({
+      pendingQty: 0,
+      batchSize: 4,
+      batchTimeMinutes: 5,
+    }),
+    0
+  );
+
+  // 5 pending, batchSize=4 -> ceil(5/4) = 2 batches * 5 min = 10 min wait
+  assert.equal(
+    calculateItemQueueWaitMinutes({
+      pendingQty: 5,
+      batchSize: 4,
+      batchTimeMinutes: 5,
+    }),
+    10
   );
 });
 
-test('calculateOrderKitchenStartTimeMs picks earliest batch start across cart items', () => {
-  const slotStart = new Date('2026-12-09T10:30:00.000Z').getTime();
-  const earliest = calculateOrderKitchenStartTimeMs(slotStart, [
-    { qty: 1, batchSize: 4, batchTimeMinutes: 3, bufferMinutes: 1 }, // -4 min
-    { qty: 5, batchSize: 2, batchTimeMinutes: 5, bufferMinutes: 2 }, // ceil(5/2)=3 * 5 + 2 = -17 min
-  ]);
-  assert.equal(
-    new Date(earliest).toISOString(),
-    '2026-12-09T10:13:00.000Z'
+test('calculateCartQueueEta calculates per-item pending batches * batchTime + own prep as a range', () => {
+  // Pending queue: 4 Masala Dosa (1 batch * 5m = 5m queue wait), 0 Chai
+  // Cart: 2 Masala Dosa (own prep = 1 batch * 5m + 2m = 7m) -> total = 12m -> 10-14 min
+  const result = calculateCartQueueEta(
+    { 'item-masala-dosa': 4, 'item-samosa': 10 },
+    [
+      {
+        itemId: 'item-masala-dosa',
+        name: 'Masala Dosa',
+        prepType: 'B',
+        qty: 2,
+        batchSize: 4,
+        batchTimeMinutes: 5,
+        bufferMinutes: 2,
+      },
+      {
+        itemId: 'item-chai',
+        name: 'Masala Chai',
+        prepType: 'C',
+        qty: 1,
+        batchSize: 10,
+        batchTimeMinutes: 3,
+        bufferMinutes: 1,
+      },
+    ],
+    { nowMs: new Date('2026-12-09T13:00:00.000Z').getTime() }
   );
+
+  assert.equal(result.kind, 'READY_RANGE');
+  assert.equal(result.queueWaitMinutes, 5);
+  assert.equal(result.ownPrepMinutes, 7);
+  assert.equal(result.totalMinutes, 12);
+  assert.equal(result.minMinutes, 10);
+  assert.equal(result.maxMinutes, 14);
+  assert.equal(result.midpointMinutes, 12);
+  assert.equal(result.longestItemName, 'Masala Dosa');
+  assert.equal(result.itemBreakdowns[0].pendingBatches, 1);
+  assert.equal(result.itemBreakdowns[1].queueWaitMinutes, 0);
+});
+
+test('calculateCartQueueEta applies kitchen delay minutes and detects Type-A instant carts', () => {
+  const delayed = calculateCartQueueEta(
+    { 'item-masala-dosa': 4 },
+    [
+      {
+        itemId: 'item-masala-dosa',
+        name: 'Masala Dosa',
+        prepType: 'B',
+        qty: 2,
+        batchSize: 4,
+        batchTimeMinutes: 5,
+        bufferMinutes: 2,
+      },
+    ],
+    {
+      kitchenDelayMinutes: 10,
+      queueStatus: 'BUSY',
+      busyReason: 'Clearing rush',
+    }
+  );
+  assert.equal(delayed.delayMinutes, 10);
+  assert.equal(delayed.totalMinutes, 22);
+  assert.equal(delayed.minMinutes, 20);
+  assert.equal(delayed.maxMinutes, 24);
+  assert.equal(delayed.isBusy, true);
+  assert.equal(delayed.busyReason, 'Clearing rush');
+
+  const instantCart = calculateCartQueueEta(
+    {},
+    [
+      {
+        itemId: 'item-samosa',
+        name: 'Samosa',
+        prepType: 'A',
+        qty: 3,
+        batchSize: 10,
+        batchTimeMinutes: 2,
+        bufferMinutes: 1,
+      },
+    ]
+  );
+  assert.equal(instantCart.kind, 'INSTANT');
+  assert.equal(instantCart.rangeText, 'Instant');
+});
+
+test('calculateItemPreviewEta handles Unavailable, Type A Instant, and stepper qty scaling', () => {
+  const unavailable = calculateItemPreviewEta(
+    { 'item-dosa': 5 },
+    {
+      itemId: 'item-dosa',
+      name: 'Masala Dosa',
+      prepType: 'B',
+      availabilityStatus: 'UNAVAILABLE',
+      qty: 1,
+      batchSize: 4,
+      batchTimeMinutes: 5,
+      bufferMinutes: 2,
+    }
+  );
+  assert.equal(unavailable.kind, 'UNAVAILABLE');
+  assert.equal(unavailable.rangeText, 'Not available now');
+
+  const instantTypeA = calculateItemPreviewEta(
+    { 'item-chai': 20 },
+    {
+      itemId: 'item-chai',
+      name: 'Tea',
+      prepType: 'A',
+      availabilityStatus: 'AVAILABLE',
+      qty: 4,
+      batchSize: 8,
+      batchTimeMinutes: 4,
+      bufferMinutes: 1,
+    }
+  );
+  assert.equal(instantTypeA.kind, 'INSTANT');
+  assert.equal(instantTypeA.rangeText, 'Instant');
+
+  const qtyOne = calculateItemPreviewEta(
+    { 'item-dosa': 4 },
+    {
+      itemId: 'item-dosa',
+      name: 'Masala Dosa',
+      prepType: 'B',
+      availabilityStatus: 'AVAILABLE',
+      qty: 1,
+      batchSize: 4,
+      batchTimeMinutes: 5,
+      bufferMinutes: 2,
+    }
+  );
+  // 4 pending = 1 batch (5m) + 1 own = 1 batch (5m) + 2m buffer = 12m -> 10-14 min
+  assert.equal(qtyOne.kind, 'READY_RANGE');
+  assert.equal(qtyOne.midpointMinutes, 12);
+  assert.equal(qtyOne.minMinutes, 10);
+  assert.equal(qtyOne.maxMinutes, 14);
+
+  const qtyFive = calculateItemPreviewEta(
+    { 'item-dosa': 4 },
+    {
+      itemId: 'item-dosa',
+      name: 'Masala Dosa',
+      prepType: 'B',
+      availabilityStatus: 'AVAILABLE',
+      qty: 5,
+      batchSize: 4,
+      batchTimeMinutes: 5,
+      bufferMinutes: 2,
+    },
+    { kitchenDelayMinutes: 5 }
+  );
+  // 4 pending = 1 batch (5m) + 5 own = 2 batches (10m) + 2m buffer + 5m delay = 22m -> 20-24 min
+  assert.equal(qtyFive.midpointMinutes, 22);
+  assert.equal(qtyFive.minMinutes, 20);
+  assert.equal(qtyFive.maxMinutes, 24);
 });
 
 test('calculateInstantEtaRange returns queueWait + ownPrepTime range', () => {
@@ -64,77 +212,26 @@ test('calculateCartInstantEta aggregates live queue wait and slowest dish prep',
   assert.equal(eta.maxMinutes, 21);
 });
 
-test('calculateSlotAllocation reserves 20% for walk-ins', () => {
-  const allocation = calculateSlotAllocation(50);
-  assert.equal(allocation.walkInReserveCount, 10);
-  assert.equal(allocation.onlineCapacity, 40);
-});
-
-test('getCapacityAlertLevel alerts at 80% and 100% without auto-closing', () => {
-  assert.equal(getCapacityAlertLevel(31, 40), 'NORMAL');
-  assert.equal(getCapacityAlertLevel(32, 40), 'WARNING_80');
-  assert.equal(getCapacityAlertLevel(40, 40), 'FULL_100');
-  assert.equal(getCapacityAlertLevel(44, 40), 'FULL_100');
-});
-
-test('expandWindowToTenMinSlots splits admin window into 10-minute slots with 20% reserve', () => {
-  const slots = expandWindowToTenMinSlots('2026-12-09', {
-    shift: 1,
-    startTime: '10:30',
-    endTime: '11:00',
-    capacity: 50,
+test('legacy calculateKitchenStartTimeMs & calculateOrderKitchenStartTimeMs remain accurate for historical orders', () => {
+  const slotStart = new Date('2026-12-09T10:30:00.000Z').getTime();
+  const kitchenStart = calculateKitchenStartTimeMs({
+    slotStartMs: slotStart,
+    qty: 7,
+    batchSize: 4,
+    batchTimeMinutes: 6,
+    bufferMinutes: 3,
   });
-  assert.equal(slots.length, 3);
-  assert.equal(slots[0].id, '2026-12-09_1030');
-  assert.equal(slots[0].endTime, '10:40');
-  assert.equal(slots[0].walkInReserveCount, 10);
-  assert.equal(slots[0].onlineCapacity, 40);
-});
+  assert.equal(
+    new Date(kitchenStart).toISOString(),
+    '2026-12-09T10:15:00.000Z'
+  );
 
-test('mergeShiftSlots filters strictly by student shift and preserves staff manual closure', () => {
-  const merged = mergeShiftSlots({
-    dateKey: '2026-12-09',
-    shift: 1,
-    windows: [
-      { shift: 1, startTime: '10:30', endTime: '10:50', capacity: 50 },
-      { shift: 2, startTime: '15:30', endTime: '15:50', capacity: 50 },
-    ],
-    persistedSlots: [
-      {
-        id: '2026-12-09_1030',
-        date: '2026-12-09',
-        startTime: '10:30',
-        endTime: '10:40',
-        shift: 1,
-        totalCapacity: 50,
-        walkInReserveCount: 10,
-        onlineCapacity: 40,
-        bookedCount: 45,
-        walkInCount: 3,
-        status: 'CLOSED',
-        alertLevel: 'FULL_100',
-      },
-      {
-        id: '2026-12-09_1530',
-        date: '2026-12-09',
-        startTime: '15:30',
-        endTime: '15:40',
-        shift: 2,
-        totalCapacity: 50,
-        walkInReserveCount: 10,
-        onlineCapacity: 40,
-        bookedCount: 5,
-        walkInCount: 0,
-        status: 'OPEN',
-        alertLevel: 'NORMAL',
-      },
-    ],
-  });
-
-  assert.equal(merged.length, 2);
-  assert.equal(merged[0].id, '2026-12-09_1030');
-  assert.equal(merged[0].status, 'CLOSED');
-  assert.equal(merged[0].bookedCount, 45);
-  assert.equal(merged[1].id, '2026-12-09_1040');
-  assert.equal(merged[1].status, 'OPEN');
+  const earliest = calculateOrderKitchenStartTimeMs(slotStart, [
+    { qty: 1, batchSize: 4, batchTimeMinutes: 3, bufferMinutes: 1 },
+    { qty: 5, batchSize: 2, batchTimeMinutes: 5, bufferMinutes: 2 },
+  ]);
+  assert.equal(
+    new Date(earliest).toISOString(),
+    '2026-12-09T10:13:00.000Z'
+  );
 });

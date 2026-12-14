@@ -30,7 +30,6 @@ import type {
   AuditLogDoc,
   AvailabilityStatus,
   MenuItemDoc,
-  SlotItemAvailability,
   UserRole,
 } from '@/types/firestore';
 
@@ -177,104 +176,52 @@ export async function seedMenuItems(
 export async function staffUpdateItemAvailability(params: {
   item: MenuItemDoc;
   actor: MenuActor;
-  status: AvailabilityStatus | 'RESET_SLOT';
+  status: AvailabilityStatus;
   limitedQtyRemaining?: number;
-  slotKey?: string | null;
 }): Promise<void> {
-  const { item, actor, status, limitedQtyRemaining, slotKey } = params;
+  const { item, actor, status, limitedQtyRemaining } = params;
   const batch = writeBatch(db);
   const itemRef = doc(db, 'menu_items', item.id);
   const logId = createAuditId();
 
-  if (slotKey) {
-    const prevSlot: SlotItemAvailability | undefined =
-      item.slotAvailability?.[slotKey];
-    const nextMap: Record<string, SlotItemAvailability> = {
-      ...(item.slotAvailability ?? {}),
-    };
+  const prevStatus = item.availabilityStatus;
+  const prevQty = item.limitedQtyRemaining;
 
-    if (status === 'RESET_SLOT') {
-      delete nextMap[slotKey];
-    } else if (status === 'LIMITED') {
-      const safeQty = Math.max(0, Math.min(2000, Math.floor(limitedQtyRemaining ?? 0)));
-      nextMap[slotKey] = {
-        status: 'LIMITED',
-        limitedQtyRemaining: safeQty,
-      };
-    } else {
-      nextMap[slotKey] = { status };
-    }
-
+  if (status === 'LIMITED') {
+    const safeQty = Math.max(0, Math.min(2000, Math.floor(limitedQtyRemaining ?? 0)));
     batch.update(itemRef, {
-      slotAvailability: nextMap,
+      availabilityStatus: 'LIMITED',
+      limitedQtyRemaining: safeQty,
       updatedAt: serverTimestamp(),
       updatedBy: actor.uid,
     });
-
-    const oldValStr = prevSlot
-      ? `${slotKey}: ${prevSlot.status}${prevSlot.limitedQtyRemaining !== undefined ? ` (${prevSlot.limitedQtyRemaining})` : ''}`
-      : `${slotKey}: Default (${item.availabilityStatus})`;
-    const newValStr =
-      status === 'RESET_SLOT'
-        ? `${slotKey}: Default (${item.availabilityStatus})`
-        : `${slotKey}: ${status}${status === 'LIMITED' ? ` (${limitedQtyRemaining ?? 0})` : ''}`;
-
-    batch.set(doc(db, 'audit_logs', logId), {
-      id: logId,
-      actorId: actor.uid,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: 'ITEM_AVAILABILITY_CHANGED',
-      targetCollection: 'menu_items',
-      targetId: item.id,
-      summary: `Updated ${item.name} slot ${slotKey} availability`,
-      beforeStatus: prevSlot?.status ?? item.availabilityStatus,
-      afterStatus: status === 'RESET_SLOT' ? item.availabilityStatus : status,
-      oldValue: oldValStr,
-      newValue: newValStr,
-      createdAt: serverTimestamp(),
-    });
   } else {
-    if (status === 'RESET_SLOT') return;
-    const prevStatus = item.availabilityStatus;
-    const prevQty = item.limitedQtyRemaining;
-
-    if (status === 'LIMITED') {
-      const safeQty = Math.max(0, Math.min(2000, Math.floor(limitedQtyRemaining ?? 0)));
-      batch.update(itemRef, {
-        availabilityStatus: 'LIMITED',
-        limitedQtyRemaining: safeQty,
-        updatedAt: serverTimestamp(),
-        updatedBy: actor.uid,
-      });
-    } else {
-      batch.update(itemRef, {
-        availabilityStatus: status,
-        limitedQtyRemaining: deleteField(),
-        updatedAt: serverTimestamp(),
-        updatedBy: actor.uid,
-      });
-    }
-
-    const oldValStr = `${prevStatus}${prevQty !== undefined ? ` (${prevQty})` : ''}`;
-    const newValStr = `${status}${status === 'LIMITED' ? ` (${limitedQtyRemaining ?? 0})` : ''}`;
-
-    batch.set(doc(db, 'audit_logs', logId), {
-      id: logId,
-      actorId: actor.uid,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: 'ITEM_AVAILABILITY_CHANGED',
-      targetCollection: 'menu_items',
-      targetId: item.id,
-      summary: `Marked ${item.name} as ${newValStr} (new orders only)`,
-      beforeStatus: prevStatus,
-      afterStatus: status,
-      oldValue: oldValStr,
-      newValue: newValStr,
-      createdAt: serverTimestamp(),
+    batch.update(itemRef, {
+      availabilityStatus: status,
+      limitedQtyRemaining: deleteField(),
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.uid,
     });
   }
+
+  const oldValStr = `${prevStatus}${prevQty !== undefined ? ` (${prevQty})` : ''}`;
+  const newValStr = `${status}${status === 'LIMITED' ? ` (${limitedQtyRemaining ?? 0})` : ''}`;
+
+  batch.set(doc(db, 'audit_logs', logId), {
+    id: logId,
+    actorId: actor.uid,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: 'ITEM_AVAILABILITY_CHANGED',
+    targetCollection: 'menu_items',
+    targetId: item.id,
+    summary: `Marked ${item.name} as ${newValStr} (new orders only)`,
+    beforeStatus: prevStatus,
+    afterStatus: status,
+    oldValue: oldValStr,
+    newValue: newValStr,
+    createdAt: serverTimestamp(),
+  });
 
   try {
     await batch.commit();
@@ -287,7 +234,7 @@ export async function staffUpdateItemAvailability(params: {
         linkPath: '/student/menu',
         variables: {
           itemName: item.name,
-          slotTime: slotKey ?? 'All upcoming orders',
+          slotTime: 'All upcoming orders',
         },
       });
     }
@@ -338,6 +285,7 @@ export async function adminSaveMenuItem(params: {
     cancelCutoffMode: input.cancelCutoffMode,
     availabilityStatus: input.availabilityStatus,
     isVeg: input.isVeg,
+    featured: Boolean(input.featured),
     imageKeyword: input.imageKeyword.trim(),
     imageUrl: input.imageUrl.trim(),
     updatedBy: actor.uid,
@@ -484,5 +432,56 @@ export async function adminDeleteMenuItem(params: {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `menu_items/${item.id}`);
+  }
+}
+
+export async function adminToggleMenuFeatured(params: {
+  item: MenuItemDoc;
+  allItems: MenuItemDoc[];
+  featured: boolean;
+  actor: MenuActor;
+}): Promise<void> {
+  const { item, allItems, featured, actor } = params;
+  const batch = writeBatch(db);
+  const logId = createAuditId();
+
+  if (featured) {
+    for (const other of allItems) {
+      if (other.id !== item.id && other.featured) {
+        batch.update(doc(db, 'menu_items', other.id), {
+          featured: false,
+          updatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
+  batch.update(doc(db, 'menu_items', item.id), {
+    featured,
+    updatedBy: actor.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'audit_logs', logId), {
+    id: logId,
+    actorId: actor.uid,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: 'ITEM_UPDATED',
+    targetCollection: 'menu_items',
+    targetId: item.id,
+    summary: featured
+      ? `Featured ${item.name} on landing hero`
+      : `Removed ${item.name} from landing hero`,
+    oldValue: String(Boolean(item.featured)),
+    newValue: String(featured),
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `menu_items/${item.id}`);
   }
 }

@@ -17,33 +17,35 @@ import {
 import type { User as FirebaseUser } from 'firebase/auth';
 import { db } from '@/lib/firebase/client';
 import { handleFirestoreError, OperationType } from '@/lib/firebase/errors';
-import { sortOrdersEarliestFirst } from '@/lib/domain/kitchen';
-import {
-  calculateCartInstantEta,
-  calculateOrderKitchenStartTimeMs,
-} from '@/lib/domain/scheduling';
-import {
-  calculateSlotAllocation,
-  getCapacityAlertLevel,
-  getLocalDateKey,
-  parseSlotDateTimeMs,
-  type CampusShiftNum,
-  type MaterializedSlot,
-} from '@/lib/domain/slots';
+import { sortOrdersFcfs } from '@/lib/domain/kitchen';
+import { calculateCartQueueEta } from '@/lib/domain/scheduling';
+import { roundCurrency } from '@/lib/domain/cancellation';
+import { getLocalDateKey, type CampusShiftNum } from '@/lib/domain/slots';
 import { mergeDailyEcoSummaryData } from '@/lib/firebase/wasteService';
 import {
   emitNotificationEvent,
   syncCounterDisplayToken,
 } from '@/lib/firebase/notificationService';
+import {
+  buildQueueCounterMutation,
+  DEFAULT_MANUAL_ACTIVE_LIMIT,
+  estimateOrderOwnPrepMinutes,
+  isOrderCountedInQueue,
+  resolveEffectiveQueueState,
+} from '@/lib/firebase/queueHelpers';
+import { computeReadyDurationMinutes } from '@/lib/firebase/publicMetricsService';
 import type {
   DailyEcoSummaryDoc,
   OrderDoc,
   OrderItemSnapshot,
   OrderStatus,
+  PaymentDoc,
+  PublicMetricsDoc,
   QueueStateDoc,
+  QueueStatus,
   StudentDoc,
-  TimeSlotDoc,
   UserRole,
+  WalletDoc,
 } from '@/types/firestore';
 
 export interface StaffActor {
@@ -56,6 +58,30 @@ function createId(prefix: string): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${prefix}-${hex}`;
+}
+
+function normalizeDisplayName(
+  raw: string | undefined,
+  fallback: string
+): string {
+  const cleaned = (raw ?? '').trim().slice(0, 80);
+  return cleaned.length >= 2 ? cleaned : fallback;
+}
+
+function formatOrderEtaSummary(ord: OrderDoc): string {
+  if (ord.neededByTime?.toDate) {
+    return `Needed by ${ord.neededByTime.toDate().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`;
+  }
+  if (ord.slotStartTime?.toDate) {
+    return ord.slotStartTime.toDate().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  return `${ord.etaMinMinutes ?? 6}–${ord.etaMaxMinutes ?? 10} min`;
 }
 
 export function subscribeKitchenOrders(
@@ -72,7 +98,7 @@ export function subscribeKitchenOrders(
     ordersQuery,
     (snapshot) => {
       const rows = snapshot.docs.map((d) => d.data() as OrderDoc);
-      onData(sortOrdersEarliestFirst(rows));
+      onData(sortOrdersFcfs(rows));
     },
     (err) => {
       if (onError) {
@@ -99,6 +125,7 @@ export async function staffTransitionOrder(params: {
   const { orderId, nextStatus, actor } = params;
   const orderRef = doc(db, 'orders', orderId);
   const queueRef = doc(db, 'queue_state', 'live');
+  const metricsRef = doc(db, 'public_metrics', 'canteen');
   const auditId = createId('aud');
   const auditRef = doc(db, 'audit_logs', auditId);
 
@@ -110,6 +137,15 @@ export async function staffTransitionOrder(params: {
         throw new Error('Order no longer exists.');
       }
       const live = snap.data() as OrderDoc;
+      if (
+        live.mode === 'ADVANCE' &&
+        live.advanceApprovalStatus === 'PENDING_APPROVAL'
+      ) {
+        throw new Error(
+          `Advance order ${live.tokenNumber} must be Approved before entering kitchen prep.`
+        );
+      }
+
       const expectedNext = VALID_NEXT_MAP[live.status];
       if (expectedNext !== nextStatus) {
         throw new Error(
@@ -117,11 +153,9 @@ export async function staffTransitionOrder(params: {
         );
       }
 
-      const queueSnap =
-        live.mode === 'INSTANT' && nextStatus === 'PICKED_UP'
-          ? await tx.get(queueRef)
-          : null;
-
+      const countsInQueue = isOrderCountedInQueue(live);
+      const needsQueueUpdate =
+        countsInQueue && (nextStatus === 'READY' || nextStatus === 'PICKED_UP');
       const todayKey = getLocalDateKey();
       const summaryRef = doc(db, 'daily_eco_summaries', todayKey);
       const studentRef =
@@ -129,13 +163,14 @@ export async function staffTransitionOrder(params: {
           ? doc(db, 'students', live.userId)
           : null;
 
-      const [summarySnap, studentSnap] =
-        nextStatus === 'PICKED_UP'
-          ? await Promise.all([
-              tx.get(summaryRef),
-              studentRef ? tx.get(studentRef) : Promise.resolve(null),
-            ])
-          : [null, null];
+      const [queueSnap, metricsSnap, summarySnap, studentSnap] = await Promise.all([
+        needsQueueUpdate ? tx.get(queueRef) : Promise.resolve(null),
+        nextStatus === 'READY' ? tx.get(metricsRef) : Promise.resolve(null),
+        nextStatus === 'PICKED_UP' ? tx.get(summaryRef) : Promise.resolve(null),
+        nextStatus === 'PICKED_UP' && studentRef
+          ? tx.get(studentRef)
+          : Promise.resolve(null),
+      ]);
 
       // 29s client target ensures request.time + 35s rule margin absorbs minor clock skew
       const undoDeadline = Timestamp.fromMillis(Date.now() + 29_000);
@@ -160,26 +195,33 @@ export async function staffTransitionOrder(params: {
 
       tx.update(orderRef, patch);
 
-      if (
-        live.mode === 'INSTANT' &&
-        nextStatus === 'PICKED_UP' &&
-        queueSnap &&
-        queueSnap.exists()
-      ) {
-        const q = queueSnap.data() as QueueStateDoc;
-        if (q.activeOrderCount > 0) {
-          tx.update(queueRef, {
-            activeOrderCount: Math.max(0, q.activeOrderCount - 1),
-            totalPendingPrepMinutes: Math.max(0, q.totalPendingPrepMinutes - 8),
-            updatedAt: serverTimestamp(),
+      if (needsQueueUpdate && queueSnap && queueSnap.exists()) {
+        const currentQueue = queueSnap.data() as QueueStateDoc;
+        if (nextStatus === 'READY') {
+          const ownPrep = estimateOrderOwnPrepMinutes(live.items);
+          const mutation = buildQueueCounterMutation({
+            current: currentQueue,
+            deltaActiveOrders: 0,
+            deltaPrepMinutes: -ownPrep,
+            deltaItems: { items: live.items, direction: -1 },
           });
+          tx.update(queueRef, mutation.payload);
+        } else if (nextStatus === 'PICKED_UP') {
+          const mutation = buildQueueCounterMutation({
+            current: currentQueue,
+            deltaActiveOrders: -1,
+            deltaPrepMinutes: 0,
+          });
+          tx.update(queueRef, mutation.payload);
         }
       }
 
       if (nextStatus === 'PICKED_UP') {
+        const isPlannedAdvance =
+          live.mode === 'ADVANCE' || live.mode === 'PRE_ORDER';
         if (studentRef && studentSnap && studentSnap.exists()) {
           const stData = studentSnap.data() as StudentDoc;
-          const bonusPoints = live.mode === 'PRE_ORDER' ? 10 : 5;
+          const bonusPoints = isPlannedAdvance ? 10 : 5;
           tx.update(studentRef, {
             ecoPoints: (stData.ecoPoints ?? 0) + bonusPoints,
             updatedAt: serverTimestamp(),
@@ -194,16 +236,44 @@ export async function staffTransitionOrder(params: {
           summaryRef,
           mergeDailyEcoSummaryData(todayKey, existingSummary, {
             totalOrdersCompleted: 1,
-            zeroWasteBonusCount: live.mode === 'PRE_ORDER' ? 1 : 0,
-            co2SavedKg: live.mode === 'PRE_ORDER' ? 0.3 : 0,
+            zeroWasteBonusCount: isPlannedAdvance ? 1 : 0,
+            co2SavedKg: isPlannedAdvance ? 0.3 : 0,
           })
         );
+      }
+
+      if (nextStatus === 'READY') {
+        const readyMins =
+          computeReadyDurationMinutes(live.createdAt?.toMillis?.(), Date.now()) ??
+          (live.etaMinMinutes && live.etaMinMinutes > 0
+            ? live.etaMinMinutes
+            : 1);
+        const existingMetrics =
+          metricsSnap && metricsSnap.exists()
+            ? (metricsSnap.data() as PublicMetricsDoc)
+            : null;
+        if (existingMetrics) {
+          tx.update(metricsRef, {
+            readyOrdersCount: (existingMetrics.readyOrdersCount ?? 0) + 1,
+            totalReadyMinutes:
+              Math.round(((existingMetrics.totalReadyMinutes ?? 0) + readyMins) * 10) / 10,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(metricsRef, {
+            id: 'canteen',
+            totalOrders: 1,
+            readyOrdersCount: 1,
+            totalReadyMinutes: readyMins,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
 
       tx.set(auditRef, {
         id: auditId,
         actorId: actor.uid,
-        actorName: actor.name.slice(0, 80),
+        actorName: normalizeDisplayName(actor.name, 'Kitchen Staff'),
         actorRole: actor.role,
         action: 'ORDER_STATUS_CHANGED',
         targetCollection: 'orders',
@@ -238,12 +308,7 @@ export async function staffTransitionOrder(params: {
 
       if (ord.orderChannel !== 'WALK_IN') {
         const itemSummary = ord.items.map((i) => `${i.qty}× ${i.name}`).join(', ');
-        const slotText = ord.slotStartTime
-          ? ord.slotStartTime.toDate().toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            })
-          : `${ord.etaMinMinutes ?? 6}–${ord.etaMaxMinutes ?? 10} min`;
+        const etaText = formatOrderEtaSummary(ord);
 
         void emitNotificationEvent({
           eventType: nextStatus,
@@ -256,8 +321,8 @@ export async function staffTransitionOrder(params: {
           variables: {
             tokenNumber: ord.tokenNumber,
             itemName: itemSummary,
-            slotTime: slotText,
-            etaText: slotText,
+            slotTime: etaText,
+            etaText,
           },
         });
       }
@@ -279,6 +344,7 @@ export async function staffUndoOrderTransition(params: {
 }): Promise<void> {
   const { orderId, actor } = params;
   const orderRef = doc(db, 'orders', orderId);
+  const queueRef = doc(db, 'queue_state', 'live');
   const auditId = createId('aud');
   const auditRef = doc(db, 'audit_logs', auditId);
 
@@ -298,6 +364,13 @@ export async function staffUndoOrderTransition(params: {
       }
 
       const revertTo = live.previousStatus;
+      const countsInQueue = isOrderCountedInQueue(live);
+      const needsQueueRestore =
+        countsInQueue &&
+        ((live.status === 'READY' && revertTo === 'PREPARING') ||
+          (live.status === 'PICKED_UP' && revertTo === 'READY'));
+      const queueSnap = needsQueueRestore ? await tx.get(queueRef) : null;
+
       tx.update(orderRef, {
         status: revertTo,
         previousStatus: deleteField(),
@@ -306,10 +379,31 @@ export async function staffUndoOrderTransition(params: {
         updatedAt: serverTimestamp(),
       });
 
+      if (needsQueueRestore && queueSnap && queueSnap.exists()) {
+        const currentQueue = queueSnap.data() as QueueStateDoc;
+        if (live.status === 'READY' && revertTo === 'PREPARING') {
+          const ownPrep = estimateOrderOwnPrepMinutes(live.items);
+          const mutation = buildQueueCounterMutation({
+            current: currentQueue,
+            deltaActiveOrders: 0,
+            deltaPrepMinutes: ownPrep,
+            deltaItems: { items: live.items, direction: 1 },
+          });
+          tx.update(queueRef, mutation.payload);
+        } else if (live.status === 'PICKED_UP' && revertTo === 'READY') {
+          const mutation = buildQueueCounterMutation({
+            current: currentQueue,
+            deltaActiveOrders: 1,
+            deltaPrepMinutes: 0,
+          });
+          tx.update(queueRef, mutation.payload);
+        }
+      }
+
       tx.set(auditRef, {
         id: auditId,
         actorId: actor.uid,
-        actorName: actor.name.slice(0, 80),
+        actorName: normalizeDisplayName(actor.name, 'Kitchen Staff'),
         actorRole: actor.role,
         action: 'ORDER_STATUS_UNDONE',
         targetCollection: 'orders',
@@ -363,7 +457,11 @@ export async function staffBatchAdvanceOrders(params: {
   const expectedCurrent: OrderStatus =
     nextStatus === 'ACCEPTED' ? 'PLACED' : 'ACCEPTED';
   const eligible = orders
-    .filter((o) => o.status === expectedCurrent)
+    .filter(
+      (o) =>
+        o.status === expectedCurrent &&
+        !(o.mode === 'ADVANCE' && o.advanceApprovalStatus !== 'APPROVED')
+    )
     .slice(0, 50);
 
   if (eligible.length === 0) {
@@ -394,7 +492,7 @@ export async function staffBatchAdvanceOrders(params: {
     batch.set(doc(db, 'audit_logs', auditId), {
       id: auditId,
       actorId: actor.uid,
-      actorName: actor.name.slice(0, 80),
+      actorName: normalizeDisplayName(actor.name, 'Kitchen Staff'),
       actorRole: actor.role,
       action: 'ORDER_STATUS_CHANGED',
       targetCollection: 'orders',
@@ -427,7 +525,7 @@ export async function staffBatchAdvanceOrders(params: {
       variables: {
         tokenNumber: ord.tokenNumber,
         itemName: itemSummary,
-        etaText: `${ord.etaMinMinutes ?? 6}–${ord.etaMaxMinutes ?? 10} min`,
+        etaText: formatOrderEtaSummary(ord),
       },
     });
   }
@@ -442,6 +540,413 @@ export async function staffBatchUndoOrders(params: {
   const { orderIds, actor } = params;
   for (const orderId of orderIds) {
     await staffUndoOrderTransition({ orderId, actor });
+  }
+}
+
+export async function staffApproveAdvanceOrder(params: {
+  orderId: string;
+  actor: StaffActor;
+}): Promise<void> {
+  const { orderId, actor } = params;
+  const orderRef = doc(db, 'orders', orderId);
+  const queueRef = doc(db, 'queue_state', 'live');
+  const auditId = createId('aud');
+  const auditRef = doc(db, 'audit_logs', auditId);
+
+  try {
+    let approvedOrder: OrderDoc | null = null;
+    await runTransaction(db, async (tx) => {
+      const [orderSnap, queueSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(queueRef),
+      ]);
+      if (!orderSnap.exists()) {
+        throw new Error('Order not found.');
+      }
+      const live = orderSnap.data() as OrderDoc;
+      if (
+        live.mode !== 'ADVANCE' ||
+        live.status !== 'PLACED' ||
+        live.advanceApprovalStatus !== 'PENDING_APPROVAL'
+      ) {
+        throw new Error(
+          `Order ${live.tokenNumber} is not awaiting advance approval.`
+        );
+      }
+
+      tx.update(orderRef, {
+        status: 'ACCEPTED',
+        acceptedAt: serverTimestamp(),
+        advanceApprovalStatus: 'APPROVED',
+        advanceApprovedBy: actor.uid,
+        advanceApprovedAt: serverTimestamp(),
+        lastStatusChangedBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      const currentQueue = queueSnap.exists()
+        ? (queueSnap.data() as QueueStateDoc)
+        : null;
+      const ownPrep = estimateOrderOwnPrepMinutes(live.items);
+      const mutation = buildQueueCounterMutation({
+        current: currentQueue,
+        deltaActiveOrders: 1,
+        deltaPrepMinutes: ownPrep,
+        deltaItems: { items: live.items, direction: 1 },
+      });
+      if (mutation.mode === 'create') {
+        tx.set(queueRef, mutation.payload);
+      } else {
+        tx.update(queueRef, mutation.payload);
+      }
+
+      tx.set(auditRef, {
+        id: auditId,
+        actorId: actor.uid,
+        actorName: normalizeDisplayName(actor.name, 'Canteen Staff'),
+        actorRole: actor.role,
+        action: 'ADVANCE_ORDER_APPROVED',
+        targetCollection: 'orders',
+        targetId: live.id,
+        summary: `Approved advance order ${live.tokenNumber} (${formatOrderEtaSummary(live)})`,
+        beforeStatus: 'PLACED',
+        afterStatus: 'ACCEPTED',
+        createdAt: serverTimestamp(),
+      });
+
+      approvedOrder = live;
+    });
+
+    if (approvedOrder) {
+      const ord = approvedOrder as OrderDoc;
+      if (ord.orderChannel !== 'WALK_IN') {
+        const itemSummary = ord.items.map((i) => `${i.qty}× ${i.name}`).join(', ');
+        const etaText = formatOrderEtaSummary(ord);
+        void emitNotificationEvent({
+          eventType: 'ACCEPTED',
+          actorUid: actor.uid,
+          recipientUid: ord.userId,
+          orderId: ord.id,
+          tokenNumber: ord.tokenNumber,
+          orderStatus: 'ACCEPTED',
+          linkPath: `/student/orders?orderId=${ord.id}`,
+          variables: {
+            tokenNumber: ord.tokenNumber,
+            itemName: itemSummary,
+            slotTime: etaText,
+            etaText,
+          },
+        });
+      }
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      !err.message.includes('Missing or insufficient permissions')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export async function staffRejectAdvanceOrder(params: {
+  orderId: string;
+  reason: string;
+  actor: StaffActor;
+}): Promise<{ refundedAmount: number }> {
+  const { orderId, reason, actor } = params;
+  const trimmedReason = reason.trim().slice(0, 240);
+  if (trimmedReason.length < 3) {
+    throw new Error('Provide a rejection reason (at least 3 characters).');
+  }
+
+  const orderRef = doc(db, 'orders', orderId);
+  const refundId = createId('ref');
+  const refundRef = doc(db, 'refunds', refundId);
+  const wtxId = createId('wtx');
+  const wtxRef = doc(db, 'wallet_transactions', wtxId);
+  const auditId = createId('aud');
+  const auditRef = doc(db, 'audit_logs', auditId);
+
+  try {
+    let rejectedMeta: {
+      order: OrderDoc;
+      refundedAmount: number;
+    } | null = null;
+
+    const result = await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) {
+        throw new Error('Order not found.');
+      }
+      const live = orderSnap.data() as OrderDoc;
+      if (
+        live.mode !== 'ADVANCE' ||
+        live.status !== 'PLACED' ||
+        live.advanceApprovalStatus !== 'PENDING_APPROVAL'
+      ) {
+        throw new Error(
+          `Order ${live.tokenNumber} is not awaiting advance approval.`
+        );
+      }
+
+      const paymentRef = live.paymentId
+        ? doc(db, 'payments', live.paymentId)
+        : null;
+      const walletRef = doc(db, 'wallets', live.userId);
+      const [paymentSnap, walletSnap] = await Promise.all([
+        paymentRef ? tx.get(paymentRef) : Promise.resolve(null),
+        tx.get(walletRef),
+      ]);
+
+      const wasPaid = live.paymentStatus === 'PAID';
+      const refundAmount = wasPaid ? roundCurrency(live.totalAmount) : 0;
+
+      const orderPatch: Record<string, unknown> = {
+        status: 'CANCELLED',
+        cancelledAt: serverTimestamp(),
+        cancelledBy: actor.uid,
+        cancelReason: trimmedReason,
+        advanceApprovalStatus: 'REJECTED',
+        advanceApprovedBy: actor.uid,
+        advanceApprovedAt: serverTimestamp(),
+        advanceRejectionNote: trimmedReason,
+        lastStatusChangedBy: actor.uid,
+        refundStatus:
+          wasPaid && refundAmount > 0 ? 'REFUNDED' : 'NOT_APPLICABLE',
+        updatedAt: serverTimestamp(),
+      };
+      if (wasPaid && refundAmount > 0) {
+        orderPatch.refundId = refundId;
+      }
+      tx.update(orderRef, orderPatch);
+
+      if (paymentRef && paymentSnap && paymentSnap.exists()) {
+        const payDoc = paymentSnap.data() as PaymentDoc;
+        if (payDoc.status === 'PAID' || payDoc.status === 'PENDING_COUNTER') {
+          tx.update(paymentRef, {
+            status: wasPaid && refundAmount > 0 ? 'REFUNDED' : 'CANCELLED',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      if (wasPaid && refundAmount > 0) {
+        const refundPayload: Record<string, unknown> = {
+          id: refundId,
+          orderId: live.id,
+          tokenNumber: live.tokenNumber,
+          userId: live.userId,
+          studentName: normalizeDisplayName(live.studentName, 'Campus Student'),
+          originalMethod: live.paymentMethod ?? 'CAMPUS_WALLET',
+          refundMethod: 'CAMPUS_WALLET',
+          amount: refundAmount,
+          reason: trimmedReason,
+          status: 'COMPLETED',
+          processedBy: actor.uid,
+          processedByRole: actor.role,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (live.paymentId) {
+          refundPayload.paymentId = live.paymentId;
+        }
+        tx.set(refundRef, refundPayload);
+
+        const existingWallet = walletSnap.exists()
+          ? (walletSnap.data() as WalletDoc)
+          : null;
+        const nextBalance = roundCurrency(
+          (existingWallet?.balance ?? 0) + refundAmount
+        );
+        const nextRefunded = roundCurrency(
+          (existingWallet?.totalRefunded ?? 0) + refundAmount
+        );
+
+        if (existingWallet) {
+          tx.update(walletRef, {
+            balance: nextBalance,
+            totalRefunded: nextRefunded,
+            lastRefundId: refundId,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(walletRef, {
+            uid: live.userId,
+            balance: refundAmount,
+            totalRecharged: 0,
+            totalSpent: 0,
+            totalRefunded: refundAmount,
+            lastRefundId: refundId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        tx.set(wtxRef, {
+          id: wtxId,
+          userId: live.userId,
+          type: 'REFUND',
+          amount: refundAmount,
+          balanceAfter: nextBalance,
+          referenceId: refundId,
+          description: `Refund for rejected advance Token ${live.tokenNumber}`,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      tx.set(auditRef, {
+        id: auditId,
+        actorId: actor.uid,
+        actorName: normalizeDisplayName(actor.name, 'Canteen Staff'),
+        actorRole: actor.role,
+        action: 'ADVANCE_ORDER_REJECTED',
+        targetCollection: 'orders',
+        targetId: live.id,
+        summary:
+          wasPaid && refundAmount > 0
+            ? `Rejected advance order ${live.tokenNumber} & refunded ₹${refundAmount} (${trimmedReason})`
+            : `Rejected advance order ${live.tokenNumber} (${trimmedReason})`,
+        beforeStatus: 'PLACED',
+        afterStatus: 'CANCELLED',
+        newValue: trimmedReason,
+        createdAt: serverTimestamp(),
+      });
+
+      rejectedMeta = { order: live, refundedAmount: refundAmount };
+      return { refundedAmount: refundAmount };
+    });
+
+    if (rejectedMeta) {
+      const meta = rejectedMeta as { order: OrderDoc; refundedAmount: number };
+      if (meta.order.orderChannel !== 'WALK_IN') {
+        void emitNotificationEvent({
+          eventType: 'CANCELLED_REFUND',
+          actorUid: actor.uid,
+          recipientUid: meta.order.userId,
+          orderId: meta.order.id,
+          tokenNumber: meta.order.tokenNumber,
+          orderStatus: 'CANCELLED',
+          linkPath: `/student/orders?orderId=${meta.order.id}`,
+          deterministicEventId: `evt-cancel-${meta.order.id}`,
+          variables: {
+            tokenNumber: meta.order.tokenNumber,
+            refundAmount: meta.refundedAmount,
+            reason: trimmedReason,
+          },
+        });
+      }
+    }
+
+    return result;
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      !err.message.includes('Missing or insufficient permissions')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+  }
+}
+
+export async function staffUpdateQueueControls(params: {
+  queueStatus: QueueStatus;
+  busyReason?: string;
+  manualActiveLimit: number;
+  kitchenDelayMinutes?: number;
+  delayNote?: string;
+  actor: StaffActor;
+}): Promise<void> {
+  const {
+    queueStatus,
+    busyReason,
+    manualActiveLimit,
+    kitchenDelayMinutes,
+    delayNote,
+    actor,
+  } = params;
+  const safeLimit = Math.max(
+    1,
+    Math.min(5000, Math.floor(manualActiveLimit || DEFAULT_MANUAL_ACTIVE_LIMIT))
+  );
+  const cleanReason = (busyReason ?? '').trim().slice(0, 160);
+  const cleanDelayNote = (delayNote ?? '').trim().slice(0, 160);
+  const queueRef = doc(db, 'queue_state', 'live');
+  const auditId = createId('aud');
+  const auditRef = doc(db, 'audit_logs', auditId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const queueSnap = await tx.get(queueRef);
+      const existing = queueSnap.exists()
+        ? (queueSnap.data() as QueueStateDoc)
+        : null;
+      const resolved = resolveEffectiveQueueState(existing, safeLimit);
+
+      const nextDelay =
+        typeof kitchenDelayMinutes === 'number' && Number.isFinite(kitchenDelayMinutes)
+          ? Math.max(0, Math.min(180, Math.round(kitchenDelayMinutes)))
+          : resolved.kitchenDelayMinutes;
+
+      if (existing) {
+        const patch: Record<string, unknown> = {
+          queueStatus,
+          manualActiveLimit: safeLimit,
+          kitchenDelayMinutes: nextDelay,
+          statusUpdatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        };
+        if (queueStatus === 'BUSY' && cleanReason.length > 0) {
+          patch.busyReason = cleanReason;
+        } else {
+          patch.busyReason = deleteField();
+        }
+        if (nextDelay > 0 && cleanDelayNote.length > 0) {
+          patch.delayNote = cleanDelayNote;
+        } else if (nextDelay === 0 || delayNote !== undefined) {
+          patch.delayNote = deleteField();
+        }
+        tx.update(queueRef, patch);
+      } else {
+        const payload: Record<string, unknown> = {
+          id: 'live',
+          activeOrderCount: resolved.activeOrderCount,
+          totalPendingPrepMinutes: resolved.totalPendingPrepMinutes,
+          pendingQtyByItem: resolved.pendingQtyByItem,
+          queueStatus,
+          manualActiveLimit: safeLimit,
+          kitchenDelayMinutes: nextDelay,
+          statusUpdatedBy: actor.uid,
+          updatedAt: serverTimestamp(),
+        };
+        if (queueStatus === 'BUSY' && cleanReason.length > 0) {
+          payload.busyReason = cleanReason;
+        }
+        if (nextDelay > 0 && cleanDelayNote.length > 0) {
+          payload.delayNote = cleanDelayNote;
+        }
+        tx.set(queueRef, payload);
+      }
+
+      tx.set(auditRef, {
+        id: auditId,
+        actorId: actor.uid,
+        actorName: normalizeDisplayName(actor.name, 'Kitchen Staff'),
+        actorRole: actor.role,
+        action: 'QUEUE_STATUS_UPDATED',
+        targetCollection: 'queue_state',
+        targetId: 'live',
+        summary: `Set queue to ${queueStatus} (limit ${safeLimit}${nextDelay > 0 ? `, +${nextDelay}m delay` : ''}${cleanReason ? ` · ${cleanReason}` : ''})`,
+        beforeStatus: existing?.queueStatus ?? 'ACCEPTING',
+        afterStatus: queueStatus,
+        newValue: `limit=${safeLimit},delay=${nextDelay}m`,
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'queue_state/live');
   }
 }
 
@@ -477,10 +982,12 @@ export async function staffDelayOrder(params: {
       const nextDelay = Math.min(180, prevDelay + addMinutes);
       const baseReadyMs = live.readyByTime?.toMillis
         ? live.readyByTime.toMillis()
-        : live.slotStartTime?.toMillis
-          ? live.slotStartTime.toMillis() + prevDelay * 60_000
-          : (live.createdAt?.toMillis?.() ?? Date.now()) +
-            (live.etaMaxMinutes ?? 10) * 60_000;
+        : live.neededByTime?.toMillis
+          ? live.neededByTime.toMillis() + prevDelay * 60_000
+          : live.slotStartTime?.toMillis
+            ? live.slotStartTime.toMillis() + prevDelay * 60_000
+            : (live.createdAt?.toMillis?.() ?? Date.now()) +
+              (live.etaMaxMinutes ?? 10) * 60_000;
 
       const nextReadyByMs = baseReadyMs + addMinutes * 60_000;
       const nextReadyBy = Timestamp.fromMillis(nextReadyByMs);
@@ -501,7 +1008,7 @@ export async function staffDelayOrder(params: {
       tx.set(auditRef, {
         id: auditId,
         actorId: actor.uid,
-        actorName: actor.name.slice(0, 80),
+        actorName: normalizeDisplayName(actor.name, 'Kitchen Staff'),
         actorRole: actor.role,
         action: 'ORDER_DELAYED',
         targetCollection: 'orders',
@@ -544,7 +1051,7 @@ export async function staffDelayOrder(params: {
             tokenNumber: info.order.tokenNumber,
             delayMinutes: addMinutes,
             etaText:
-              info.order.mode === 'PRE_ORDER'
+              info.order.mode === 'ADVANCE' || info.order.mode === 'PRE_ORDER'
                 ? `~${etaClock}`
                 : `${info.nextEtaMin}–${info.nextEtaMax} min (${etaClock})`,
           },
@@ -638,25 +1145,17 @@ export async function staffCreateWalkInOrder(params: {
   shift: CampusShiftNum;
   items: OrderItemSnapshot[];
   paymentMethod: 'CASH' | 'UPI';
-  slot?: MaterializedSlot | null;
   actor: StaffActor;
 }): Promise<{ orderId: string; tokenNumber: string }> {
-  const {
-    firebaseUser,
-    customerName,
-    shift,
-    items,
-    paymentMethod,
-    slot,
-    actor,
-  } = params;
+  const { firebaseUser, customerName, shift, items, paymentMethod, actor } =
+    params;
 
   if (items.length === 0 || items.length > 20) {
     throw new Error('Walk-in order must have 1 to 20 items.');
   }
 
   const idempotencyKey = createId('walkin');
-  const mode = slot ? 'PRE_ORDER' : 'INSTANT';
+  const mode = 'INSTANT' as const;
   const idToken = await firebaseUser.getIdToken();
 
   const signRes = await fetch('/api/orders/sign-qr', {
@@ -668,7 +1167,6 @@ export async function staffCreateWalkInOrder(params: {
     body: JSON.stringify({
       idempotencyKey,
       mode,
-      slotId: slot?.id,
     }),
   });
 
@@ -692,18 +1190,22 @@ export async function staffCreateWalkInOrder(params: {
   const paymentId = createId('pay');
   const paymentRef = doc(db, 'payments', paymentId);
   const queueRef = doc(db, 'queue_state', 'live');
+  const metricsRef = doc(db, 'public_metrics', 'canteen');
   const orderAuditId = createId('aud');
-  const walkinAuditId = createId('aud');
-  const safeGuestName = (() => {
-    const cleaned = customerName.trim().slice(0, 80);
-    return cleaned.length >= 2 ? cleaned : 'Walk-in Guest';
-  })();
+  const safeGuestName = normalizeDisplayName(customerName, 'Walk-in Guest');
 
   try {
     await runTransaction(db, async (tx) => {
-      const slotRef = slot ? doc(db, 'time_slots', slot.id) : null;
-      const slotSnap = slotRef ? await tx.get(slotRef) : null;
-      const queueSnap = !slot ? await tx.get(queueRef) : null;
+      const [queueSnap, metricsSnap] = await Promise.all([
+        tx.get(queueRef),
+        tx.get(metricsRef),
+      ]);
+      const existingQueue = queueSnap.exists()
+        ? (queueSnap.data() as QueueStateDoc)
+        : null;
+      const resolvedQueue = resolveEffectiveQueueState(existingQueue);
+
+      const eta = calculateCartQueueEta(resolvedQueue.pendingQtyByItem, items);
 
       const orderPayload: Record<string, unknown> = {
         id: signed.orderId,
@@ -722,78 +1224,25 @@ export async function staffCreateWalkInOrder(params: {
         paymentMethod,
         paymentStatus: 'PAID',
         refundStatus: 'NONE',
+        etaMinMinutes: eta.minMinutes,
+        etaMaxMinutes: eta.maxMinutes,
+        readyByTime: Timestamp.fromMillis(Date.now() + eta.maxMinutes * 60_000),
         acceptedAt: serverTimestamp(),
         lastStatusChangedBy: actor.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
 
-      if (slot && slotRef) {
-        const slotStartMs = parseSlotDateTimeMs(slot.date, slot.startTime);
-        const slotEndMs = parseSlotDateTimeMs(slot.date, slot.endTime);
-        const kitchenStartMs = calculateOrderKitchenStartTimeMs(
-          slotStartMs,
-          items
-        );
-
-        if (slotSnap && slotSnap.exists()) {
-          const currentSlot = slotSnap.data() as TimeSlotDoc;
-          tx.update(slotRef, {
-            walkInCount: currentSlot.walkInCount + 1,
-            updatedAt: serverTimestamp(),
-            updatedBy: actor.uid,
-          });
-        } else {
-          const allocation = calculateSlotAllocation(slot.totalCapacity);
-          tx.set(slotRef, {
-            id: slot.id,
-            date: slot.date,
-            startTime: slot.startTime,
-            endTime: slot.endTime,
-            startTimestamp: Timestamp.fromMillis(slotStartMs),
-            endTimestamp: Timestamp.fromMillis(slotEndMs),
-            shift: slot.shift,
-            totalCapacity: allocation.totalCapacity,
-            walkInReserveCount: allocation.walkInReserveCount,
-            onlineCapacity: allocation.onlineCapacity,
-            bookedCount: 0,
-            walkInCount: 1,
-            status: slot.status,
-            alertLevel: 'NORMAL',
-            updatedAt: serverTimestamp(),
-            updatedBy: actor.uid,
-          });
-        }
-
-        orderPayload.slotId = slot.id;
-        orderPayload.slotStartTime = Timestamp.fromMillis(slotStartMs);
-        orderPayload.slotEndTime = Timestamp.fromMillis(slotEndMs);
-        orderPayload.kitchenStartTime = Timestamp.fromMillis(kitchenStartMs);
-        orderPayload.readyByTime = Timestamp.fromMillis(slotStartMs);
+      const mutation = buildQueueCounterMutation({
+        current: existingQueue,
+        deltaActiveOrders: 1,
+        deltaPrepMinutes: eta.ownPrepMinutes,
+        deltaItems: { items, direction: 1 },
+      });
+      if (mutation.mode === 'create') {
+        tx.set(queueRef, mutation.payload);
       } else {
-        const currentQueue = queueSnap?.exists()
-          ? (queueSnap.data() as QueueStateDoc)
-          : { activeOrderCount: 0, totalPendingPrepMinutes: 0 };
-        const queueWaitMinutes = Math.min(
-          60,
-          Math.round(currentQueue.activeOrderCount * 3)
-        );
-        const eta = calculateCartInstantEta(queueWaitMinutes, items);
-        orderPayload.etaMinMinutes = eta.minMinutes;
-        orderPayload.etaMaxMinutes = eta.maxMinutes;
-        orderPayload.readyByTime = Timestamp.fromMillis(
-          Date.now() + eta.maxMinutes * 60_000
-        );
-
-        tx.set(queueRef, {
-          id: 'live',
-          activeOrderCount: Math.min(5000, currentQueue.activeOrderCount + 1),
-          totalPendingPrepMinutes: Math.min(
-            20000,
-            currentQueue.totalPendingPrepMinutes + eta.ownPrepMinutes
-          ),
-          updatedAt: serverTimestamp(),
-        });
+        tx.update(queueRef, mutation.payload);
       }
 
       tx.set(paymentRef, {
@@ -811,32 +1260,38 @@ export async function staffCreateWalkInOrder(params: {
       });
 
       tx.set(orderRef, orderPayload);
+
+      const currentMetrics =
+        metricsSnap && metricsSnap.exists()
+          ? (metricsSnap.data() as PublicMetricsDoc)
+          : null;
+      if (currentMetrics) {
+        tx.update(metricsRef, {
+          totalOrders: (currentMetrics.totalOrders ?? 0) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(metricsRef, {
+          id: 'canteen',
+          totalOrders: 1,
+          readyOrdersCount: 0,
+          totalReadyMinutes: 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       tx.set(doc(db, 'audit_logs', orderAuditId), {
         id: orderAuditId,
         actorId: actor.uid,
-        actorName: actor.name.slice(0, 80),
+        actorName: normalizeDisplayName(actor.name, 'Kitchen Staff'),
         actorRole: actor.role,
         action: 'ORDER_PLACED',
         targetCollection: 'orders',
         targetId: signed.orderId,
-        summary: `Walk-in ${paymentMethod} order ${signed.tokenNumber} (₹${totalAmount})`,
+        summary: `Walk-in ${paymentMethod} order ${signed.tokenNumber} (₹${totalAmount}) entered FCFS queue`,
         afterStatus: 'ACCEPTED',
         createdAt: serverTimestamp(),
       });
-
-      if (slot) {
-        tx.set(doc(db, 'audit_logs', walkinAuditId), {
-          id: walkinAuditId,
-          actorId: actor.uid,
-          actorName: actor.name.slice(0, 80),
-          actorRole: actor.role,
-          action: 'WALKIN_RECORDED',
-          targetCollection: 'time_slots',
-          targetId: slot.id,
-          summary: `Walk-in token ${signed.tokenNumber} recorded in slot ${slot.startTime}-${slot.endTime}`,
-          createdAt: serverTimestamp(),
-        });
-      }
     });
   } catch (err) {
     if (

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CalendarDays,
   CheckCircle2,
   Loader2,
   Receipt,
@@ -14,8 +15,10 @@ import {
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { buildDailyCollectionRows } from '@/lib/export/adminReports';
 import {
   adminReviewCancellationRequest,
   subscribeAllCancellationRequests,
@@ -25,10 +28,12 @@ import {
 import type {
   CancellationRequestDoc,
   PaymentDoc,
+  PaymentRecordStatus,
   RefundDoc,
 } from '@/types/firestore';
 
-type AdminFinanceTab = 'approvals' | 'payments' | 'refunds';
+type AdminFinanceTab = 'approvals' | 'payments' | 'refunds' | 'daily';
+type PaymentStatusFilter = 'ALL' | PaymentRecordStatus;
 
 function formatTs(ts?: { toDate: () => Date }): string {
   if (!ts) return '—';
@@ -50,13 +55,22 @@ export function AdminFinanceAndCancellationsPanel({
   const [requests, setRequests] = useState<CancellationRequestDoc[]>([]);
   const [payments, setPayments] = useState<PaymentDoc[]>([]);
   const [refunds, setRefunds] = useState<RefundDoc[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminFinanceTab>('approvals');
+  const [paymentStatusFilter, setPaymentStatusFilter] =
+    useState<PaymentStatusFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [busyReqId, setBusyReqId] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubReqs = subscribeAllCancellationRequests(setRequests, () => {});
+    const unsubReqs = subscribeAllCancellationRequests(
+      (rows) => {
+        setRequests(rows);
+        setLoaded(true);
+      },
+      () => setLoaded(true)
+    );
     const unsubPays = subscribeAllPayments(setPayments, () => {});
     const unsubRefs = subscribeAllRefunds(setRefunds, () => {});
     return () => {
@@ -71,15 +85,23 @@ export function AdminFinanceAndCancellationsPanel({
     [requests]
   );
 
+  const dailyRows = useMemo(
+    () => buildDailyCollectionRows(payments, refunds),
+    [payments, refunds]
+  );
+
   const stats = useMemo(() => {
     const paidVolume = payments
       .filter((p) => p.status === 'PAID' || p.status === 'REFUNDED')
       .reduce((sum, p) => sum + p.amount, 0);
+    const failedCount = payments.filter((p) => p.status === 'FAILED').length;
     const totalRefunded = refunds.reduce((sum, r) => sum + r.amount, 0);
     return {
       pendingApprovals: pendingRequests.length,
       paidVolume: Math.round(paidVolume * 100) / 100,
       totalRefunded: Math.round(totalRefunded * 100) / 100,
+      netCollection: Math.round((paidVolume - totalRefunded) * 100) / 100,
+      failedCount,
       paymentsCount: payments.length,
     };
   }, [pendingRequests.length, payments, refunds]);
@@ -104,15 +126,22 @@ export function AdminFinanceAndCancellationsPanel({
   }, [requests, queryLower]);
 
   const filteredPayments = useMemo(() => {
-    if (!queryLower) return payments;
-    return payments.filter(
-      (p) =>
+    return payments.filter((p) => {
+      if (
+        paymentStatusFilter !== 'ALL' &&
+        p.status !== paymentStatusFilter
+      ) {
+        return false;
+      }
+      if (!queryLower) return true;
+      return (
         (p.tokenNumber ?? '').toLowerCase().includes(queryLower) ||
         p.userName.toLowerCase().includes(queryLower) ||
         p.method.toLowerCase().includes(queryLower) ||
         (p.gatewayPaymentId ?? '').toLowerCase().includes(queryLower)
-    );
-  }, [payments, queryLower]);
+      );
+    });
+  }, [payments, paymentStatusFilter, queryLower]);
 
   const filteredRefunds = useMemo(() => {
     if (!queryLower) return refunds;
@@ -142,7 +171,7 @@ export function AdminFinanceAndCancellationsPanel({
           description:
             res.refundedAmount > 0
               ? `₹${res.refundedAmount} refunded instantly to student Campus Wallet.`
-              : 'Order cancelled and counter slot released.',
+              : 'Order cancelled cleanly.',
         });
       } else {
         toast.info(`Cancellation request rejected for ${req.tokenNumber}.`);
@@ -156,10 +185,23 @@ export function AdminFinanceAndCancellationsPanel({
     }
   };
 
+  if (!loaded) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-20 rounded-2xl" />
+          ))}
+        </div>
+        <Skeleton className="h-80 w-full rounded-2xl" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Finance KPI Cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <Card className="p-4">
           <p className="text-xs font-semibold text-[var(--mealo-muted)]">
             Pending Approvals
@@ -170,15 +212,7 @@ export function AdminFinanceAndCancellationsPanel({
         </Card>
         <Card className="p-4">
           <p className="text-xs font-semibold text-[var(--mealo-muted)]">
-            Recorded Payments
-          </p>
-          <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
-            {stats.paymentsCount}
-          </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
-            Settled Payment Volume
+            Settled Volume
           </p>
           <p className="mt-1 font-heading text-2xl font-bold text-[#2F9E44] tabular-nums">
             ₹{stats.paidVolume}
@@ -186,10 +220,26 @@ export function AdminFinanceAndCancellationsPanel({
         </Card>
         <Card className="p-4">
           <p className="text-xs font-semibold text-[var(--mealo-muted)]">
-            Total Refunded to Wallets
+            Refunded to Wallets
           </p>
           <p className="mt-1 font-heading text-2xl font-bold text-[#FF8A3D] tabular-nums">
             ₹{stats.totalRefunded}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
+            Net Collection
+          </p>
+          <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
+            ₹{stats.netCollection}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs font-semibold text-[var(--mealo-muted)]">
+            Failed Payments
+          </p>
+          <p className="mt-1 font-heading text-2xl font-bold text-[#B91C1C] dark:text-[#F87171] tabular-nums">
+            {stats.failedCount}
           </p>
         </Card>
       </div>
@@ -207,8 +257,17 @@ export function AdminFinanceAndCancellationsPanel({
               >
                 <ShieldAlert className="h-4 w-4" />
                 <span>
-                  Cancellation Approvals ({pendingRequests.length} pending)
+                  Approvals ({pendingRequests.length})
                 </span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={activeTab === 'daily' ? 'default' : 'outline'}
+                onClick={() => setActiveTab('daily')}
+              >
+                <CalendarDays className="h-4 w-4" />
+                <span>Daily Collection ({dailyRows.length})</span>
               </Button>
               <Button
                 type="button"
@@ -217,7 +276,7 @@ export function AdminFinanceAndCancellationsPanel({
                 onClick={() => setActiveTab('payments')}
               >
                 <Receipt className="h-4 w-4" />
-                <span>Payments List ({payments.length})</span>
+                <span>Payments ({payments.length})</span>
               </Button>
               <Button
                 type="button"
@@ -226,7 +285,7 @@ export function AdminFinanceAndCancellationsPanel({
                 onClick={() => setActiveTab('refunds')}
               >
                 <RefreshCcw className="h-4 w-4" />
-                <span>Refunds Collection ({refunds.length})</span>
+                <span>Refunds ({refunds.length})</span>
               </Button>
             </div>
 
@@ -361,57 +420,129 @@ export function AdminFinanceAndCancellationsPanel({
             </div>
           )}
 
-          {activeTab === 'payments' && (
-            <div className="space-y-2">
-              {filteredPayments.length === 0 ? (
+          {activeTab === 'daily' && (
+            <div className="overflow-x-auto rounded-2xl border border-[var(--mealo-border)]">
+              {dailyRows.length === 0 ? (
                 <p className="py-8 text-center text-sm text-[var(--mealo-muted)]">
-                  No payment records match your filter.
+                  No daily payment collections recorded yet.
                 </p>
               ) : (
-                filteredPayments.map((pay) => (
-                  <div
-                    key={pay.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3.5"
+                <table className="w-full text-left text-xs tabular-nums">
+                  <thead className="border-b border-[var(--mealo-border)] bg-[var(--mealo-cream)] text-[var(--mealo-muted)] uppercase">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Date</th>
+                      <th className="px-3 py-3 font-semibold">Paid Txns</th>
+                      <th className="px-3 py-3 font-semibold">Wallet</th>
+                      <th className="px-3 py-3 font-semibold">UPI / Razorpay</th>
+                      <th className="px-3 py-3 font-semibold">Cash</th>
+                      <th className="px-3 py-3 font-semibold">Pending Hold</th>
+                      <th className="px-3 py-3 font-semibold">Failed</th>
+                      <th className="px-3 py-3 font-semibold">Refunded</th>
+                      <th className="px-4 py-3 text-right font-semibold">Net INR</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--mealo-border)]">
+                    {dailyRows.map((row) => (
+                      <tr key={row.date} className="hover:bg-[var(--mealo-cream)]/60">
+                        <td className="px-4 py-3 font-semibold">{row.date}</td>
+                        <td className="px-3 py-3">{row.paidCount}</td>
+                        <td className="px-3 py-3">₹{row.walletAmount}</td>
+                        <td className="px-3 py-3">₹{row.upiRazorpayAmount}</td>
+                        <td className="px-3 py-3">₹{row.cashAmount}</td>
+                        <td className="px-3 py-3 text-[#FF8A3D]">
+                          ₹{row.pendingCounterAmount}
+                        </td>
+                        <td className="px-3 py-3 text-[#B91C1C] dark:text-[#F87171]">
+                          {row.failedCount}
+                        </td>
+                        <td className="px-3 py-3 text-[#B91C1C] dark:text-[#F87171]">
+                          ₹{row.refundedAmount}
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-[#2F9E44]">
+                          ₹{row.netCollected}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'payments' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    'ALL',
+                    'PAID',
+                    'FAILED',
+                    'PENDING_COUNTER',
+                    'REFUNDED',
+                    'CANCELLED',
+                  ] as PaymentStatusFilter[]
+                ).map((st) => (
+                  <Button
+                    key={st}
+                    type="button"
+                    size="sm"
+                    variant={paymentStatusFilter === st ? 'default' : 'outline'}
+                    onClick={() => setPaymentStatusFilter(st)}
                   >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold">
-                          {pay.userName}
-                        </span>
-                        <Badge variant="neutral">
-                          {pay.purpose.replace('_', ' ')}
-                        </Badge>
-                        <Badge variant="info">
-                          {pay.method.replace('_', ' ')}
-                        </Badge>
-                        <Badge
-                          variant={
-                            pay.status === 'PAID'
-                              ? 'success'
-                              : pay.status === 'PENDING_COUNTER'
-                                ? 'warning'
-                                : pay.status === 'REFUNDED'
-                                  ? 'info'
-                                  : 'danger'
-                          }
-                        >
-                          {pay.status}
-                        </Badge>
+                    {st.replace('_', ' ')}
+                  </Button>
+                ))}
+              </div>
+
+              <div className="space-y-2">
+                {filteredPayments.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-[var(--mealo-muted)]">
+                    No payment records match your filter.
+                  </p>
+                ) : (
+                  filteredPayments.map((pay) => (
+                    <div
+                      key={pay.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3.5"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold">
+                            {pay.userName}
+                          </span>
+                          <Badge
+                            variant={
+                              pay.status === 'PAID'
+                                ? 'success'
+                                : pay.status === 'PENDING_COUNTER'
+                                  ? 'warning'
+                                  : pay.status === 'REFUNDED'
+                                    ? 'info'
+                                    : 'danger'
+                            }
+                          >
+                            {pay.status}
+                          </Badge>
+                          <span className="text-xs text-[var(--mealo-muted)]">
+                            · {pay.purpose.replace('_', ' ')} ·{' '}
+                            {pay.method.replace('_', ' ')}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--mealo-muted)] tabular-nums">
+                          {formatTs(pay.createdAt)}
+                          {pay.tokenNumber ? ` · Token ${pay.tokenNumber}` : ''}
+                          {pay.gatewayPaymentId
+                            ? ` · Gateway ${pay.gatewayPaymentId}`
+                            : ''}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-[var(--mealo-muted)]">
-                        {formatTs(pay.createdAt)}
-                        {pay.tokenNumber ? ` · Token ${pay.tokenNumber}` : ''}
-                        {pay.gatewayPaymentId
-                          ? ` · Gateway ${pay.gatewayPaymentId}`
-                          : ''}
+                      <p className="font-heading text-lg font-bold tabular-nums">
+                        ₹{pay.amount}
                       </p>
                     </div>
-                    <p className="font-heading text-lg font-bold tabular-nums">
-                      ₹{pay.amount}
-                    </p>
-                  </div>
-                ))
-              )}
+                  ))
+                )}
+              </div>
             </div>
           )}
 
