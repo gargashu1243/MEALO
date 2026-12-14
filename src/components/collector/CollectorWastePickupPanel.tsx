@@ -535,7 +535,20 @@ export function CollectorWastePickupPanel({ actor }: { actor: WasteActor }) {
           {activeTab === 'today' ? (
             activeQueue.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--mealo-border)] p-8 text-center text-sm text-[var(--mealo-muted)]">
-                All kitchen waste pickup tasks are cleared for {todayKey}. Check Collection History or Sustainability Analytics.
+                {requests.length === 0 ? (
+                  <>
+                    <p className="font-heading text-base font-bold text-[var(--mealo-charcoal)]">
+                      0 pickup tasks · No pickup tasks yet
+                    </p>
+                    <p className="mt-1 text-xs">
+                      Kitchen waste and wastewater pickup requests from staff will appear here.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    All kitchen waste pickup tasks are cleared for {todayKey}. Check Collection History or Sustainability Analytics.
+                  </>
+                )}
               </div>
             ) : (
               <div className="space-y-5">

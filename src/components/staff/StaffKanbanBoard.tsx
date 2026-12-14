@@ -448,6 +448,16 @@ export function StaffKanbanBoard({
         )}
       </Card>
 
+      {/* 0 Orders Empty State */}
+      {orders.length === 0 && (
+        <Card className="border-dashed p-8 text-center">
+          <p className="font-heading text-lg font-bold">0 orders · No orders yet</p>
+          <p className="mt-1 text-sm text-[var(--mealo-muted)]">
+            Incoming student and walk-in orders will appear in the live kitchen queue automatically.
+          </p>
+        </Card>
+      )}
+
       {/* 3-Column Live Kanban Board (Sorted Earliest Ready-By First) */}
       <div className="grid gap-5 lg:grid-cols-3">
         {(
@@ -542,7 +552,7 @@ export function StaffKanbanBoard({
                                 {order.mode === 'ADVANCE'
                                   ? 'Advance Needed-by'
                                   : order.mode === 'PRE_ORDER'
-                                    ? 'Pre-Order (Legacy)'
+                                    ? 'Advance (Legacy)'
                                     : 'Instant FCFS'}
                               </Badge>
                             )}

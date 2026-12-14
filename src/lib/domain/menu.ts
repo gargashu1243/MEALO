@@ -121,24 +121,24 @@ export function getPreBookingLabel(
   if (lang === 'hi') {
     switch (preBookingType) {
       case 'no':
-        return 'तुरंत ऑर्डर';
+        return 'प्री-बुक की आवश्यकता नहीं';
       case 'optional':
-        return 'तुरंत / बैच';
+        return 'प्री-बुक वैकल्पिक';
       case 'recommended':
-        return 'लोकप्रिय बैच व्यंजन';
+        return 'प्री-बुक अनुशंसित';
       case 'required':
-        return 'अग्रिम "समय चाहिए" आवश्यक';
+        return 'प्री-बुक आवश्यक';
     }
   }
   switch (preBookingType) {
     case 'no':
-      return 'Instant order';
+      return 'No pre-booking needed';
     case 'optional':
-      return 'Instant / batch';
+      return 'Pre-book optional';
     case 'recommended':
-      return 'Popular batch dish';
+      return 'Pre-book recommended';
     case 'required':
-      return 'Advance "Needed by" required';
+      return 'Pre-book required';
   }
 }
 

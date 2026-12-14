@@ -16,8 +16,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { getRoleHomePath } from '@/lib/domain/auth';
 import { fetchRoleProfile } from '@/lib/firebase/authService';
 import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import { subscribeStudentOrders } from '@/lib/firebase/orderService';
 import { subscribeStudentWallet } from '@/lib/firebase/walletService';
-import type { StudentDoc, WalletDoc } from '@/types/firestore';
+import type { OrderDoc, StudentDoc, WalletDoc } from '@/types/firestore';
 
 export default function StudentPortalPage() {
   const router = useRouter();
@@ -25,6 +26,7 @@ export default function StudentPortalPage() {
   const [studentDoc, setStudentDoc] = useState<StudentDoc | null>(null);
   const [wallet, setWallet] = useState<WalletDoc | null>(null);
   const [menuCount, setMenuCount] = useState<number>(0);
+  const [orders, setOrders] = useState<OrderDoc[]>([]);
   const [loadingDoc, setLoadingDoc] = useState(true);
 
   useEffect(() => {
@@ -52,9 +54,15 @@ export default function StudentPortalPage() {
       (items) => setMenuCount(items.length),
       () => {}
     );
+    const unsubOrders = subscribeStudentOrders(
+      profile.uid,
+      setOrders,
+      () => {}
+    );
     return () => {
       unsubWallet();
       unsubMenu();
+      unsubOrders();
     };
   }, [authReady, user, profile, router]);
 
@@ -133,13 +141,14 @@ export default function StudentPortalPage() {
             </Card>
 
             {loadingDoc ? (
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <Skeleton className="h-36" />
                 <Skeleton className="h-36" />
                 <Skeleton className="h-36" />
                 <Skeleton className="h-36" />
               </div>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <Card className="p-5">
                   <CardHeader className="p-0 pb-2">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
@@ -154,13 +163,40 @@ export default function StudentPortalPage() {
                   </CardHeader>
                   <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
                     <p>
-                      Filter South Indian, Breakfast, Punjabi, Meals, Snacks & Beverages with live availability.
+                      Browse live canteen dishes with honest queue ETAs and real-time availability.
                     </p>
                     <Link
                       href="/student/menu"
                       className="inline-flex text-sm font-semibold text-[#2F9E44] hover:underline"
                     >
                       Open Menu →
+                    </Link>
+                  </CardContent>
+                </Card>
+
+                <Card className="p-5">
+                  <CardHeader className="p-0 pb-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
+                      <QrCode className="h-4 w-4" />
+                      <span>My Orders</span>
+                    </div>
+                    <CardTitle className="text-lg tabular-nums">
+                      {orders.length === 0
+                        ? '0 orders'
+                        : `${orders.length} ${orders.length === 1 ? 'order' : 'orders'}`}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
+                    <p>
+                      {orders.length === 0
+                        ? 'No orders yet. Order now to see your live ETA and signed pickup token.'
+                        : `Latest token: #${orders[0].tokenNumber} (${orders[0].status})`}
+                    </p>
+                    <Link
+                      href="/student/orders"
+                      className="inline-flex text-sm font-semibold text-[#2F9E44] hover:underline"
+                    >
+                      {orders.length === 0 ? 'Order Tracker →' : 'Track Live Token →'}
                     </Link>
                   </CardContent>
                 </Card>
@@ -175,7 +211,7 @@ export default function StudentPortalPage() {
                   </CardHeader>
                   <CardContent className="p-0 space-y-3 text-sm text-[var(--mealo-muted)]">
                     <p>
-                      Join the live Shift {studentDoc?.shift ?? profile.shift ?? 1} queue with real-time batch wait ranges, or pick Needed-by times for advance dishes.
+                      Join the live Shift {studentDoc?.shift ?? profile.shift ?? 1} queue with real-time wait ranges, or pick Needed-by times for advance dishes.
                     </p>
                     <Link
                       href="/student/cart"
@@ -192,7 +228,7 @@ export default function StudentPortalPage() {
                       <Wallet className="h-4 w-4" />
                       <span>Campus Wallet &amp; Eco</span>
                     </div>
-                    <CardTitle className="text-lg">
+                    <CardTitle className="text-lg tabular-nums">
                       ₹{wallet?.balance ?? 0} · {studentDoc?.ecoPoints ?? 0} Eco Pts
                     </CardTitle>
                   </CardHeader>
@@ -204,7 +240,7 @@ export default function StudentPortalPage() {
                       href="/student/wallet"
                       className="inline-flex text-sm font-semibold text-[#2F9E44] hover:underline"
                     >
-                      Open Wallet, Payments &amp; Refunds →
+                      Open Wallet &amp; Refunds →
                     </Link>
                   </CardContent>
                 </Card>

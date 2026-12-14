@@ -434,7 +434,7 @@ export function StudentOrdersTracker({
                         ) : activeOrder.mode === 'PRE_ORDER' ? (
                           <>
                             <Clock className="h-3 w-3 text-[#2F9E44]" />
-                            <span>Pre-Order (Legacy)</span>
+                            <span>Advance (Legacy)</span>
                           </>
                         ) : (
                           <>

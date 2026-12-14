@@ -39,7 +39,7 @@ import {
   type OrderSchedulingItem,
 } from '@/lib/domain/scheduling';
 import type { CampusShiftNum } from '@/lib/domain/slots';
-import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import { FALLBACK_MENU_ITEMS, subscribeMenuItems } from '@/lib/firebase/menuService';
 import {
   confirmOrderWithHoldTransaction,
   createIdempotencyKey,
@@ -129,7 +129,7 @@ export function StudentCheckout({
     clearCart,
   } = useCartStore();
 
-  const [menuItems, setMenuItems] = useState<MenuItemDoc[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItemDoc[]>(FALLBACK_MENU_ITEMS);
   const [settings, setSettings] = useState<CanteenSettingsDoc | null>(null);
   const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
   const [holds, setHolds] = useState<PaymentHoldDoc[]>([]);
@@ -160,7 +160,10 @@ export function StudentCheckout({
   }, []);
 
   useEffect(() => {
-    const unsubMenu = subscribeMenuItems(setMenuItems, () => {});
+    const unsubMenu = subscribeMenuItems(
+      (docs) => setMenuItems(docs.length > 0 ? docs : FALLBACK_MENU_ITEMS),
+      () => setMenuItems(FALLBACK_MENU_ITEMS)
+    );
     const unsubSettings = subscribeCanteenSettings(setSettings, () => {});
     const unsubQueue = subscribeQueueState(setQueueState, () => {});
     const unsubHolds = subscribeStudentPaymentHolds(uid, setHolds, () => {});

@@ -261,8 +261,8 @@ export function CounterDisplayBoard() {
                             : 'Advance'
                           : item.mode === 'PRE_ORDER'
                             ? isHi
-                              ? 'प्री-ऑर्डर'
-                              : 'Pre-Order'
+                              ? 'अग्रिम'
+                              : 'Advance'
                             : isHi
                               ? 'इंस्टेंट'
                               : 'Instant'}

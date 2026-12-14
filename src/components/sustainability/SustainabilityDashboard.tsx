@@ -234,7 +234,7 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
             {totals.co2SavedKg} kg CO₂
           </p>
           <p className="mt-1 text-xs text-[var(--mealo-muted)] tabular-nums">
-            {totals.zeroWasteBonusCount} pre-orders · {totals.totalOrdersCompleted}{' '}
+            {totals.zeroWasteBonusCount} advance orders · {totals.totalOrdersCompleted}{' '}
             served
           </p>
         </Card>
@@ -247,7 +247,7 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
             No Sustainability Telemetry Logged Yet
           </h3>
           <p className="mx-auto mt-1 max-w-md text-sm text-[var(--mealo-muted)]">
-            Kitchen waste logs, Eco Collector RECEIVED collections, and completed pre-orders populate these live Recharts analytics automatically.
+            Kitchen waste logs, Eco Collector RECEIVED collections, and completed orders populate these live Recharts analytics automatically.
           </p>
         </Card>
       ) : (

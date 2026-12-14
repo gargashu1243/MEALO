@@ -43,7 +43,7 @@ import {
   calculateCartQueueEta,
   calculateItemPreviewEta,
 } from '@/lib/domain/scheduling';
-import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import { FALLBACK_MENU_ITEMS, subscribeMenuItems } from '@/lib/firebase/menuService';
 import { subscribeQueueState } from '@/lib/firebase/orderService';
 import {
   DEFAULT_MANUAL_ACTIVE_LIMIT,
@@ -63,11 +63,10 @@ export function StudentMenuCatalog({
   isAuthenticated: boolean;
 }) {
   const { locale } = useAppPreferences();
-  const [liveItems, setLiveItems] = useState<MenuItemDoc[]>([]);
+  const [liveItems, setLiveItems] = useState<MenuItemDoc[]>(FALLBACK_MENU_ITEMS);
   const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
   const [mountedNowMs, setMountedNowMs] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [firestoreError, setFirestoreError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
   const [selectedCategory, setSelectedCategory] = useState<'All' | MenuCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -99,12 +98,11 @@ export function StudentMenuCatalog({
 
     const unsubscribeMenu = subscribeMenuItems(
       (docs) => {
-        setLiveItems(docs);
-        setFirestoreError(null);
+        setLiveItems(docs.length > 0 ? docs : FALLBACK_MENU_ITEMS);
         setLoading(false);
       },
-      (err) => {
-        setFirestoreError(err.message);
+      () => {
+        setLiveItems(FALLBACK_MENU_ITEMS);
         setLoading(false);
       }
     );
@@ -225,7 +223,7 @@ export function StudentMenuCatalog({
     resolvedQueue.queueStatus === 'BUSY' || resolvedQueue.kitchenDelayMinutes > 0;
 
   return (
-    <div className="space-y-6 pb-24 md:pb-8">
+    <div className="space-y-6 pb-24">
       {/* Header & Top Action Bar */}
       <div className="flex flex-col gap-4 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -309,13 +307,6 @@ export function StudentMenuCatalog({
         </div>
       )}
 
-      {firestoreError && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3.5 text-sm text-[var(--mealo-charcoal)]">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
-          <span>Unable to sync live menu: {firestoreError}</span>
-        </div>
-      )}
-
       {/* Search & Filters */}
       <div className="space-y-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-4 mealo-card-shadow">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -384,7 +375,7 @@ export function StudentMenuCatalog({
             >
               <Clock className="h-3.5 w-3.5" />
               <span>
-                {locale === 'hi' ? 'बैच / अग्रिम' : 'Batch / Advance'}
+                {locale === 'hi' ? 'प्री-बुक' : 'Pre-book'}
               </span>
             </button>
           </div>
@@ -707,9 +698,9 @@ export function StudentMenuCatalog({
         </div>
       )}
 
-      {/* Sticky Mobile Cart Bar (<= 15% mobile height) with Live Cart Summary ETA */}
+      {/* Sticky Cart Bar with Live Cart Summary ETA */}
       {cartTotals.totalQty > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--mealo-border)] bg-[var(--mealo-surface)]/95 px-4 py-2.5 backdrop-blur-md shadow-lg md:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--mealo-border)] bg-[var(--mealo-surface)]/95 px-4 py-2.5 backdrop-blur-md shadow-lg">
           <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-2">

@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { UtensilsCrossed } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface MenuItemImageProps {
@@ -25,6 +24,13 @@ export function MenuItemImage({
     setHasError(!src || src.trim().length === 0);
   }, [src]);
 
+  const initialLetter =
+    alt
+      .trim()
+      .replace(/[^A-Za-z0-9\u0900-\u097F]/g, '')
+      .charAt(0)
+      .toUpperCase() || 'M';
+
   return (
     <div
       className={cn(
@@ -46,11 +52,11 @@ export function MenuItemImage({
           )}
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#2F9E44]/18 via-[#FFF8EF] to-[#FF8A3D]/22 p-4 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/80 text-[#2F9E44] shadow-sm">
-            <UtensilsCrossed className="h-6 w-6" />
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#2F9E44]/25 via-[#FFF8EF] to-[#FF8A3D]/30 p-4 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2F9E44] to-[#FF8A3D] font-heading text-2xl font-bold text-white shadow-sm">
+            {initialLetter}
           </div>
-          <p className="font-heading text-sm font-semibold text-[#1F2937] line-clamp-2">
+          <p className="font-heading text-sm font-semibold text-[#1F2937] line-clamp-1">
             {alt}
           </p>
           {category && (

@@ -445,7 +445,7 @@ export function AdminLiveOrdersPanel({
                       ? 'Instant'
                       : m === 'ADVANCE'
                         ? 'Advance'
-                        : 'Legacy Slot'}
+                        : 'Legacy'}
                 </button>
               ))}
             </div>
@@ -465,9 +465,13 @@ export function AdminLiveOrdersPanel({
         {filteredOrders.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--mealo-border)] py-12 text-center">
             <SlidersHorizontal className="mx-auto h-8 w-8 text-[var(--mealo-muted)]" />
-            <p className="mt-2 text-sm font-semibold">No matching orders</p>
+            <p className="mt-2 text-sm font-semibold">
+              {orders.length === 0 ? '0 orders · No orders yet' : 'No matching orders'}
+            </p>
             <p className="mt-1 text-xs text-[var(--mealo-muted)]">
-              Adjust the status filter or search query to inspect kitchen orders.
+              {orders.length === 0
+                ? 'Incoming student and walk-in orders will appear here in real time.'
+                : 'Adjust the status filter or search query to inspect kitchen orders.'}
             </p>
           </div>
         ) : (
@@ -506,7 +510,7 @@ export function AdminLiveOrdersPanel({
                         {order.mode === 'ADVANCE'
                           ? 'Advance'
                           : order.mode === 'PRE_ORDER'
-                            ? 'Pre-Order (Legacy)'
+                            ? 'Advance (Legacy)'
                             : 'Instant'}
                         {order.neededByTime
                           ? ` (Needed by ${formatDateTime(order.neededByTime)})`

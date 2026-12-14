@@ -24,7 +24,8 @@ import {
   validateMenuItemInput,
   type MenuItemFormInput,
 } from '@/lib/domain/menu';
-import { MENU_SEED_ITEMS } from '@/lib/domain/menuSeed';
+import { FALLBACK_MENU_ITEMS, MENU_SEED_ITEMS } from '@/lib/domain/menuSeed';
+export { FALLBACK_MENU_ITEMS };
 import { emitNotificationEvent } from '@/lib/firebase/notificationService';
 import type {
   AuditLogDoc,

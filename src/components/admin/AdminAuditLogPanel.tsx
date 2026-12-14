@@ -128,7 +128,7 @@ export function AdminAuditLogPanel({
             [
               ['ALL', 'All Categories'],
               ['ORDERS', 'Orders'],
-              ['MENU_SLOTS', 'Menu & Slots'],
+              ['MENU_SLOTS', 'Menu & Queue'],
               ['FINANCE', 'Finance'],
               ['WASTE', 'Waste & Eco'],
               ['ADMIN_RULES', 'Admin & Rules'],

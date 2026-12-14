@@ -28,7 +28,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { calculateItemPreviewEta } from '@/lib/domain/scheduling';
-import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import { FALLBACK_MENU_ITEMS, subscribeMenuItems } from '@/lib/firebase/menuService';
 import { subscribeQueueState } from '@/lib/firebase/orderService';
 import { subscribePublicMetrics } from '@/lib/firebase/publicMetricsService';
 import { resolveEffectiveQueueState } from '@/lib/firebase/queueHelpers';
@@ -71,8 +71,8 @@ export function LandingPage() {
   const tFooter = useTranslations('footer');
   const { locale, toggleLocale } = useAppPreferences();
 
-  const [menuItems, setMenuItems] = useState<MenuItemDoc[]>([]);
-  const [menuLoaded, setMenuLoaded] = useState(false);
+  const [menuItems, setMenuItems] = useState<MenuItemDoc[]>(FALLBACK_MENU_ITEMS);
+  const [menuLoaded, setMenuLoaded] = useState(true);
   const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
   const [publicMetrics, setPublicMetrics] = useState<PublicMetricsDoc | null>(
     null
@@ -85,10 +85,11 @@ export function LandingPage() {
   useEffect(() => {
     const unsubMenu = subscribeMenuItems(
       (items) => {
-        setMenuItems(items);
+        setMenuItems(items.length > 0 ? items : FALLBACK_MENU_ITEMS);
         setMenuLoaded(true);
       },
       () => {
+        setMenuItems(FALLBACK_MENU_ITEMS);
         setMenuLoaded(true);
       }
     );
@@ -150,33 +151,25 @@ export function LandingPage() {
   }, [featuredDish, resolvedQueue.pendingQtyByItem, etaContext]);
 
   const interactiveEta = useMemo(() => {
-    const targetItem = featuredDish ?? {
-      id: 'standard-batch',
-      name: locale === 'hi' ? 'मानक बैच आइटम' : 'Standard Batch Dish',
-      prepType: 'B' as PrepType,
-      availabilityStatus: 'AVAILABLE' as const,
-      batchSize: 4,
-      batchTimeMinutes: 5,
-      bufferMinutes: 2,
-    };
+    if (!featuredDish) return null;
     return calculateItemPreviewEta(
       resolvedQueue.pendingQtyByItem,
       {
-        itemId: targetItem.id,
-        name: targetItem.name,
-        prepType: targetItem.prepType,
+        itemId: featuredDish.id,
+        name: featuredDish.name,
+        prepType: featuredDish.prepType,
         availabilityStatus:
-          targetItem.availabilityStatus === 'UNAVAILABLE'
+          featuredDish.availabilityStatus === 'UNAVAILABLE'
             ? 'AVAILABLE'
-            : targetItem.availabilityStatus,
+            : featuredDish.availabilityStatus,
         qty: etaQty,
-        batchSize: targetItem.batchSize,
-        batchTimeMinutes: targetItem.batchTimeMinutes,
-        bufferMinutes: targetItem.bufferMinutes,
+        batchSize: featuredDish.batchSize,
+        batchTimeMinutes: featuredDish.batchTimeMinutes,
+        bufferMinutes: featuredDish.bufferMinutes,
       },
       etaContext
     );
-  }, [featuredDish, etaQty, resolvedQueue.pendingQtyByItem, etaContext, locale]);
+  }, [featuredDish, etaQty, resolvedQueue.pendingQtyByItem, etaContext]);
 
   const totalOrdersCount = publicMetrics?.totalOrders ?? 0;
   const avgReadyMinutes = useMemo(() => {
@@ -229,9 +222,12 @@ export function LandingPage() {
       <Navbar />
       <OfflineIndicator />
 
-      <main id="main-content" className="flex-1">
+      <main id="main-content" className="scroll-mt-24 flex-1">
         {/* HERO SECTION */}
-        <section className="mx-auto max-w-7xl px-4 pt-10 pb-8 sm:px-6 sm:pt-12 lg:px-8 lg:pt-12">
+        <section
+          id="hero"
+          className="scroll-mt-24 mx-auto max-w-7xl px-4 pt-12 pb-8 sm:px-6 sm:pt-16 lg:px-8 lg:pt-16"
+        >
           <div className="mealo-hero-gradient overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-10 lg:p-12">
             <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12 lg:gap-10">
               <motion.div
@@ -244,7 +240,7 @@ export function LandingPage() {
                   <p className="text-sm font-medium text-white/90">
                     {tHero('kicker')}
                   </p>
-                  <h1 className="font-heading mt-3 max-w-2xl text-3xl font-bold leading-tight tracking-tight text-balance sm:text-5xl lg:text-[3.25rem]">
+                  <h1 className="scroll-mt-24 font-heading mt-3 max-w-2xl text-3xl font-bold leading-tight tracking-tight text-balance sm:text-5xl lg:text-[3.25rem]">
                     {tHero('title')}
                   </h1>
                   <p className="mt-4 max-w-xl text-base leading-relaxed text-white/90 sm:text-lg">
@@ -568,34 +564,50 @@ export function LandingPage() {
                         ? ` · ${locale === 'hi' ? featuredDish.nameHi : featuredDish.name}`
                         : ''}
                     </p>
-                    <p className="font-heading mt-1 text-3xl font-bold text-[#FF8A3D] tabular-nums">
-                      {interactiveEta.kind === 'INSTANT'
-                        ? interactiveEta.rangeText
-                        : `${interactiveEta.minMinutes}–${interactiveEta.maxMinutes}`}{' '}
-                      {interactiveEta.kind !== 'INSTANT' && (
-                        <span className="text-base font-semibold text-[var(--mealo-charcoal)]">
-                          {tCounters('avgReadyUnit')}
-                        </span>
-                      )}
-                    </p>
+                    {interactiveEta ? (
+                      <p className="font-heading mt-1 text-3xl font-bold text-[#FF8A3D] tabular-nums">
+                        {interactiveEta.kind === 'INSTANT'
+                          ? interactiveEta.rangeText
+                          : `${interactiveEta.minMinutes}–${interactiveEta.maxMinutes}`}{' '}
+                        {interactiveEta.kind !== 'INSTANT' && (
+                          <span className="text-base font-semibold text-[var(--mealo-charcoal)]">
+                            {tCounters('avgReadyUnit')}
+                          </span>
+                        )}
+                      </p>
+                    ) : (
+                      <div className="mt-1">
+                        <p className="font-heading text-3xl font-bold text-[#FF8A3D] tabular-nums">
+                          0{' '}
+                          <span className="text-base font-semibold text-[var(--mealo-charcoal)]">
+                            {tCounters('avgReadyUnit')}
+                          </span>
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
+                          {tPopular('emptyTitle')}
+                        </p>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 rounded-xl bg-[var(--mealo-cream)] p-1">
-                    {[1, 2, 4].map((qty) => (
-                      <button
-                        key={qty}
-                        type="button"
-                        onClick={() => setEtaQty(qty)}
-                        className={`min-h-[40px] rounded-lg px-3.5 text-xs font-semibold transition-colors ${
-                          etaQty === qty
-                            ? 'bg-[#2F9E44] text-white shadow-sm'
-                            : 'text-[var(--mealo-charcoal)] hover:bg-white/60 dark:hover:bg-white/10'
-                        }`}
-                      >
-                        {qty}x
-                      </button>
-                    ))}
-                  </div>
+                  {interactiveEta && (
+                    <div className="flex items-center gap-1.5 rounded-xl bg-[var(--mealo-cream)] p-1">
+                      {[1, 2, 4].map((qty) => (
+                        <button
+                          key={qty}
+                          type="button"
+                          onClick={() => setEtaQty(qty)}
+                          className={`min-h-[40px] rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                            etaQty === qty
+                              ? 'bg-[#2F9E44] text-white shadow-sm'
+                              : 'text-[var(--mealo-charcoal)] hover:bg-white/60 dark:hover:bg-white/10'
+                          }`}
+                        >
+                          {qty}x
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-5 flex items-center justify-between gap-4">

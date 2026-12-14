@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
   Edit3,
@@ -80,7 +80,8 @@ function createEmptyForm(): MenuItemFormInput {
     isVeg: true,
     featured: false,
     imageKeyword: '',
-    imageUrl: '/images/menu/dish_masala_dosa_1796816231992.jpg',
+    imageUrl:
+      'https://images.pexels.com/photos/5560763/pexels-photo-5560763.jpeg?auto=compress&cs=tinysrgb&w=800&h=600&fit=crop',
     calories: 250,
   };
 }
@@ -132,11 +133,29 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [featuringId, setFeaturingId] = useState<string | null>(null);
 
+  const autoSeededRef = useRef(false);
+  const actorRef = useRef(actor);
+  actorRef.current = actor;
+
   useEffect(() => {
     const unsubMenu = subscribeMenuItems(
       (docs) => {
         setItems(docs);
         setLoading(false);
+        if (docs.length === 0 && !autoSeededRef.current) {
+          autoSeededRef.current = true;
+          void seedMenuItems(actorRef.current, { overwriteExisting: false })
+            .then((res) => {
+              if (res.seededCount > 0) {
+                toast.success(
+                  `Seeded ${res.seededCount} menu items to Firestore.`
+                );
+              }
+            })
+            .catch(() => {
+              // Admin can retry manually with the Seed Missing Items button
+            });
+        }
       },
       (err) => {
         toast.error('Failed to load menu items', { description: err.message });
@@ -640,10 +659,10 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                   }
                   className="min-h-[44px] w-full rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] px-3 text-sm"
                 >
-                  <option value="no">Instant only</option>
-                  <option value="optional">Instant / batch</option>
-                  <option value="recommended">Popular batch dish</option>
-                  <option value="required">Advance &ldquo;Needed by&rdquo; required</option>
+                  <option value="no">No pre-booking needed</option>
+                  <option value="optional">Pre-book optional</option>
+                  <option value="recommended">Pre-book recommended</option>
+                  <option value="required">Pre-book required</option>
                 </select>
               </div>
 
