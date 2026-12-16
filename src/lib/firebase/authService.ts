@@ -811,32 +811,48 @@ export async function fetchAdminDirectory(): Promise<{
   collectors: CollectorDoc[];
   auditLogs: AuditLogDoc[];
 }> {
-  try {
-    const [usersSnap, studentsSnap, staffSnap, collectorsSnap, logsSnap] =
-      await Promise.all([
-        getDocs(query(collection(db, 'users'), limit(150))),
-        getDocs(query(collection(db, 'students'), limit(150))),
-        getDocs(query(collection(db, 'staff'), limit(150))),
-        getDocs(query(collection(db, 'collectors'), limit(150))),
-        getDocs(
-          query(
-            collection(db, 'audit_logs'),
-            orderBy('createdAt', 'desc'),
-            limit(40)
-          )
-        ),
-      ]);
+  const listWithPath = async <T>(
+    colName: 'users' | 'students' | 'staff' | 'collectors' | 'audit_logs',
+    q: ReturnType<typeof query>,
+    mapper: (docSnap: { id: string; data: () => unknown }) => T
+  ): Promise<T[]> => {
+    try {
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => mapper({ id: d.id, data: () => d.data() }));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, colName);
+    }
+  };
 
-    return {
-      users: usersSnap.docs.map((d) => normalizeUserProfile(d.data(), d.id)),
-      students: studentsSnap.docs.map((d) => d.data() as StudentDoc),
-      staff: staffSnap.docs.map((d) => d.data() as StaffDoc),
-      collectors: collectorsSnap.docs.map((d) => d.data() as CollectorDoc),
-      auditLogs: logsSnap.docs.map((d) => d.data() as AuditLogDoc),
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'users');
-  }
+  const [users, students, staff, collectors, auditLogs] = await Promise.all([
+    listWithPath('users', query(collection(db, 'users'), limit(150)), (d) =>
+      normalizeUserProfile(d.data() as Record<string, unknown>, d.id)
+    ),
+    listWithPath(
+      'students',
+      query(collection(db, 'students'), limit(150)),
+      (d) => d.data() as StudentDoc
+    ),
+    listWithPath('staff', query(collection(db, 'staff'), limit(150)), (d) =>
+      d.data() as StaffDoc
+    ),
+    listWithPath(
+      'collectors',
+      query(collection(db, 'collectors'), limit(150)),
+      (d) => d.data() as CollectorDoc
+    ),
+    listWithPath(
+      'audit_logs',
+      query(
+        collection(db, 'audit_logs'),
+        orderBy('createdAt', 'desc'),
+        limit(40)
+      ),
+      (d) => d.data() as AuditLogDoc
+    ),
+  ]);
+
+  return { users, students, staff, collectors, auditLogs };
 }
 
 export async function fetchRoleProfile<T>(

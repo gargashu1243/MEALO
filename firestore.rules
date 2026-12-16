@@ -1065,7 +1065,7 @@ service cloud.firestore {
     // =========================================================================
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin() && resource.data.uid is string;
+      allow list: if isAdmin() && (resource.data.role is string || resource.data.status is string);
 
       // Self-registration: Student is approved immediately; Staff/Collector are created pending.
       // Admin role can never be self-assigned. Role & status updates are strictly Admin/Function only.

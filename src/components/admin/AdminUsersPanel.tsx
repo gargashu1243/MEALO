@@ -97,6 +97,7 @@ export function AdminUsersPanel({
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
   const [togglingUid, setTogglingUid] = useState<string | null>(null);
   const [approvingUid, setApprovingUid] = useState<string | null>(null);
   const [rejectTargetUid, setRejectTargetUid] = useState<string | null>(null);
@@ -118,6 +119,7 @@ export function AdminUsersPanel({
   const loadDirectory = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
+    setDirectoryError(null);
     try {
       const data = await fetchAdminDirectory();
       setUsers(data.users);
@@ -126,9 +128,14 @@ export function AdminUsersPanel({
       setCollectors(data.collectors);
       setAuditLogs(data.auditLogs);
     } catch (err) {
-      const msg =
+      const raw =
         err instanceof Error ? err.message : 'Unable to load user directory.';
-      toast.error('Failed to load directory', { description: msg });
+      const isPerm = raw.includes('Missing or insufficient permissions');
+      const friendly = isPerm
+        ? 'Firestore denied directory listing. Publish the updated firestore.rules to your Firestore database in Firebase Console and ensure your admin document has role: "admin" and status: "approved".'
+        : raw;
+      setDirectoryError(friendly);
+      toast.error('Failed to load directory', { description: friendly });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -790,6 +797,15 @@ export function AdminUsersPanel({
           </CardHeader>
 
           <CardContent className="p-0">
+            {directoryError && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[#EF4444]/35 bg-[#EF4444]/10 p-4 text-sm text-[#B91C1C] dark:text-[#FCA5A5]"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{directoryError}</span>
+              </div>
+            )}
             {loading ? (
               <div className="space-y-3">
                 <Skeleton className="h-16 w-full" />
