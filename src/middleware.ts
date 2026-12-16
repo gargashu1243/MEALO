@@ -25,39 +25,46 @@ async function readVerifiedSession(
 
   // Delegate signature verification to the Node runtime session endpoint when
   // an explicit SESSION_SECRET is not set in environment variables.
-  const rawPort = req.nextUrl.port || process.env.PORT || '3000';
-  const internalPort = ['80', '443', '8080'].includes(rawPort)
-    ? '3000'
-    : rawPort;
-  const verifyUrl = `http://127.0.0.1:${internalPort}/api/auth/session?verify=1`;
-  try {
-    const res = await fetch(verifyUrl, {
-      headers: {
-        cookie: `${SESSION_COOKIE_NAME}=${token}`,
-      },
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      valid?: boolean;
-      uid?: string;
-      role?: MealoSessionPayload['role'];
-      status?: MealoSessionPayload['status'];
-      email?: string;
-    };
-    if (!data.valid || !data.uid || !data.role || !data.status) {
-      return null;
+  const rawPorts = [process.env.PORT, req.nextUrl.port, '3000', '8080'].filter(
+    (p): p is string =>
+      typeof p === 'string' && /^\d+$/.test(p) && p !== '80' && p !== '443'
+  );
+  const candidatePorts = Array.from(new Set(rawPorts));
+
+  for (const port of candidatePorts) {
+    const verifyUrl = `http://127.0.0.1:${port}/api/auth/session?verify=1`;
+    try {
+      const res = await fetch(verifyUrl, {
+        headers: {
+          cookie: `${SESSION_COOKIE_NAME}=${token}`,
+        },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        valid?: boolean;
+        uid?: string;
+        role?: MealoSessionPayload['role'];
+        status?: MealoSessionPayload['status'];
+        email?: string;
+      };
+      if (!data.valid || !data.uid || !data.role || !data.status) {
+        return null;
+      }
+      return {
+        uid: data.uid,
+        role: data.role,
+        status: data.status,
+        email: data.email ?? '',
+        exp: Math.floor(Date.now() / 1000) + 60,
+      };
+    } catch {
+      // Try next loopback port if this port refused connection or timed out
     }
-    return {
-      uid: data.uid,
-      role: data.role,
-      status: data.status,
-      email: data.email ?? '',
-      exp: Math.floor(Date.now() / 1000) + 60,
-    };
-  } catch {
-    return null;
   }
+
+  return null;
 }
 
 export async function middleware(req: NextRequest) {

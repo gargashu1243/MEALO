@@ -12,9 +12,11 @@ interface CertCache {
 
 let certCache: CertCache | null = null;
 
-async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+async function getFirebasePublicCerts(
+  forceRefresh = false
+): Promise<Record<string, string>> {
   const now = Date.now();
-  if (certCache && certCache.expiresAtMs > now) {
+  if (!forceRefresh && certCache && certCache.expiresAtMs > now) {
     return certCache.certs;
   }
 
@@ -88,8 +90,12 @@ export async function verifyFirebaseIdToken(
     throw new Error('Invalid Firebase token claims');
   }
 
-  const certs = await getFirebasePublicCerts();
-  const certPem = certs[header.kid];
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
   if (!certPem) {
     throw new Error('Unknown Firebase signing key');
   }
@@ -122,11 +128,12 @@ export interface ResolvedUserAccess {
   rejectionReason?: string;
 }
 
-export async function resolveUserAccessFromFirestore(
+async function fetchFirestoreDocumentFields(
   idToken: string,
-  claims: VerifiedFirebaseClaims
-): Promise<ResolvedUserAccess | null> {
-  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${encodeURIComponent(claims.uid)}`;
+  collectionName: string,
+  docId: string
+): Promise<Record<string, FirestoreField> | null> {
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/${collectionName}/${encodeURIComponent(docId)}`;
 
   const res = await fetch(url, {
     headers: {
@@ -135,7 +142,7 @@ export async function resolveUserAccessFromFirestore(
     cache: 'no-store',
   });
 
-  if (res.status === 404) {
+  if (res.status === 404 || res.status === 403) {
     return null;
   }
 
@@ -146,19 +153,53 @@ export async function resolveUserAccessFromFirestore(
   const docJson = (await res.json()) as {
     fields?: Record<string, FirestoreField>;
   };
-  const roleVal = docJson.fields?.role?.stringValue as UserRole | undefined;
-  const statusVal = docJson.fields?.status?.stringValue as
+  return docJson.fields ?? null;
+}
+
+export async function resolveUserAccessFromFirestore(
+  idToken: string,
+  claims: VerifiedFirebaseClaims
+): Promise<ResolvedUserAccess | null> {
+  const userFields = await fetchFirestoreDocumentFields(
+    idToken,
+    'users',
+    claims.uid
+  );
+
+  const roleVal = userFields?.role?.stringValue?.trim() as UserRole | undefined;
+  const statusVal = userFields?.status?.stringValue?.trim() as
     | AccountStatus
     | undefined;
-  const rejectionReason = docJson.fields?.rejectionReason?.stringValue;
+  const rejectionReason = userFields?.rejectionReason?.stringValue;
 
-  if (!roleVal || !statusVal) {
-    return null;
+  if (roleVal && statusVal) {
+    return {
+      role: roleVal,
+      status: statusVal,
+      ...(rejectionReason ? { rejectionReason } : {}),
+    };
   }
 
-  return {
-    role: roleVal,
-    status: statusVal,
-    ...(rejectionReason ? { rejectionReason } : {}),
-  };
+  if (claims.adminClaim) {
+    return {
+      role: 'admin',
+      status: 'approved',
+    };
+  }
+
+  if (claims.emailVerified) {
+    const adminFields = await fetchFirestoreDocumentFields(
+      idToken,
+      'admins',
+      claims.uid
+    );
+    if (adminFields) {
+      return {
+        role: 'admin',
+        status: 'approved',
+      };
+    }
+  }
+
+  return null;
 }

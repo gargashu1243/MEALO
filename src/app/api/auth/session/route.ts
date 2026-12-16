@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   SESSION_COOKIE_NAME,
@@ -24,21 +27,44 @@ declare global {
   var __mealoRuntimeSessionSecret: string | undefined;
 }
 
+const RUNTIME_SECRET_PATH = path.join(os.tmpdir(), '.mealo-session-secret');
+
 function getSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET;
   if (envSecret && envSecret.length >= 16) {
     return envSecret;
   }
-  if (!globalThis.__mealoRuntimeSessionSecret) {
-    globalThis.__mealoRuntimeSessionSecret = crypto
-      .randomBytes(32)
-      .toString('hex');
+  if (globalThis.__mealoRuntimeSessionSecret) {
+    return globalThis.__mealoRuntimeSessionSecret;
   }
-  return globalThis.__mealoRuntimeSessionSecret;
+  try {
+    const existing = fs.readFileSync(RUNTIME_SECRET_PATH, 'utf8').trim();
+    if (existing.length >= 32) {
+      globalThis.__mealoRuntimeSessionSecret = existing;
+      return existing;
+    }
+  } catch {
+    // ignore missing runtime secret file
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(RUNTIME_SECRET_PATH, generated, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // ignore read-only tmpdir if any
+  }
+  globalThis.__mealoRuntimeSessionSecret = generated;
+  return generated;
 }
 
 function isHttpsRequest(req: NextRequest): boolean {
   const protoHeader = (req.headers.get('x-forwarded-proto') ?? '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const schemeHeader = (req.headers.get('x-forwarded-scheme') ?? '')
     .split(',')[0]
     .trim()
     .toLowerCase();
@@ -47,12 +73,21 @@ function isHttpsRequest(req: NextRequest): boolean {
     .toLowerCase();
   const origin = req.headers.get('origin') ?? '';
   const referer = req.headers.get('referer') ?? '';
+  const host = (
+    req.headers.get('x-forwarded-host') ??
+    req.headers.get('host') ??
+    ''
+  ).toLowerCase();
   return (
     protoHeader === 'https' ||
+    schemeHeader === 'https' ||
     sslHeader === 'on' ||
     req.nextUrl.protocol === 'https:' ||
     origin.startsWith('https://') ||
-    referer.startsWith('https://')
+    referer.startsWith('https://') ||
+    host.endsWith('.run.app') ||
+    host.endsWith('.web.app') ||
+    host.endsWith('.firebaseapp.com')
   );
 }
 

@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import {
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type User as FirebaseUser,
@@ -24,6 +25,7 @@ import {
   isAccountRejected,
   normalizeUserProfile,
   PENDING_APPROVAL_MESSAGE,
+  resolveLoginEmail,
 } from '@/lib/domain/auth';
 import {
   clearServerSessionCookie,
@@ -45,6 +47,11 @@ interface FirebaseContextValue {
   authReady: boolean;
   isBlocked: boolean;
   accountGate: AccountGateState;
+  signInWithCredentials: (params: {
+    identifier: string;
+    password: string;
+    selectedRole: UserRole;
+  }) => Promise<UserDoc>;
   signInWithGoogle: () => Promise<UserDoc | null>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<UserDoc | null>;
@@ -65,71 +72,171 @@ export function FirebaseProvider({
   const [isBlocked, setIsBlocked] = useState(false);
   const [accountGate, setAccountGate] = useState<AccountGateState>(null);
   const inFlightSyncRef = useRef<
-    Map<string, Promise<{ profile: UserDoc | null; gate: AccountGateState }>>
+    Map<
+      string,
+      Promise<{
+        profile: UserDoc | null;
+        gate: AccountGateState;
+        sessionError?: string;
+      }>
+    >
   >(new Map());
+  const lastSyncedCookieRef = useRef<{ uid: string; atMs: number } | null>(null);
+  const syncGenerationRef = useRef(0);
 
   const loadAndSyncProfile = useCallback(
     async (
-      nextUser: FirebaseUser
-    ): Promise<{ profile: UserDoc | null; gate: AccountGateState }> => {
-      const existingPromise = inFlightSyncRef.current.get(nextUser.uid);
+      nextUser: FirebaseUser,
+      options?: { forceSessionSync?: boolean }
+    ): Promise<{
+      profile: UserDoc | null;
+      gate: AccountGateState;
+      sessionError?: string;
+    }> => {
+      const existingPromise = !options?.forceSessionSync
+        ? inFlightSyncRef.current.get(nextUser.uid)
+        : undefined;
       if (existingPromise) {
         return existingPromise;
       }
 
+      const startGeneration = syncGenerationRef.current;
       const task = (async (): Promise<{
         profile: UserDoc | null;
         gate: AccountGateState;
+        sessionError?: string;
       }> => {
         const userPath = `users/${nextUser.uid}`;
-        let loadedProfile: UserDoc | null = null;
+        const recentlySynced =
+          !options?.forceSessionSync &&
+          lastSyncedCookieRef.current?.uid === nextUser.uid &&
+          Date.now() - lastSyncedCookieRef.current.atMs < 20_000;
 
-        try {
-          const snap = await getDoc(doc(db, 'users', nextUser.uid));
-          if (snap.exists()) {
-            loadedProfile = normalizeUserProfile(snap.data(), snap.id, {
-              uid: nextUser.uid,
-              displayName: nextUser.displayName,
-              email: nextUser.email,
-            });
+        let profileReadError: string | null = null;
+        const resolveClientProfile = async (): Promise<UserDoc | null> => {
+          try {
+            const snap = await getDoc(doc(db, 'users', nextUser.uid));
+            if (snap.exists()) {
+              return normalizeUserProfile(snap.data(), snap.id, {
+                uid: nextUser.uid,
+                displayName: nextUser.displayName,
+                email: nextUser.email,
+              });
+            }
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            if (!message.includes('Missing or insufficient permissions')) {
+              try {
+                handleFirestoreError(err, OperationType.GET, userPath);
+              } catch {
+                // logged by handleFirestoreError
+              }
+              profileReadError =
+                'Unable to reach the database right now. Check your connection and try again.';
+              return null;
+            }
           }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          if (!message.includes('Missing or insufficient permissions')) {
-            handleFirestoreError(err, OperationType.GET, userPath);
-          }
-          loadedProfile = null;
-        }
 
-        if (!loadedProfile) {
-          setIsBlocked(false);
-          setAccountGate(null);
-          setProfile(null);
-          await clearServerSessionCookie().catch(() => undefined);
+          // Fallback for Admin accounts registered via custom claim or admins/{uid}
+          try {
+            const tokenRes = await nextUser.getIdTokenResult();
+            if (tokenRes.claims?.admin === true) {
+              return normalizeUserProfile(
+                { role: 'admin', status: 'approved' },
+                nextUser.uid,
+                {
+                  uid: nextUser.uid,
+                  displayName: nextUser.displayName,
+                  email: nextUser.email,
+                }
+              );
+            }
+            if (nextUser.emailVerified) {
+              const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
+              if (adminSnap.exists()) {
+                return normalizeUserProfile(
+                  { role: 'admin', status: 'approved' },
+                  nextUser.uid,
+                  {
+                    uid: nextUser.uid,
+                    displayName: nextUser.displayName,
+                    email: nextUser.email,
+                  }
+                );
+              }
+            }
+          } catch {
+            // ignore admin fallback lookup errors
+          }
+
+          return null;
+        };
+
+        const sessionPromise: ReturnType<typeof syncServerSessionCookie> =
+          recentlySynced
+            ? Promise.resolve({ authenticated: true })
+            : syncServerSessionCookie(
+                nextUser,
+                Boolean(options?.forceSessionSync)
+              );
+
+        const [loadedProfile, synced] = await Promise.all([
+          resolveClientProfile(),
+          sessionPromise,
+        ]);
+
+        if (syncGenerationRef.current !== startGeneration) {
           return { profile: null, gate: null };
         }
 
-        if (isAccountBlocked(loadedProfile.status)) {
+        if (profileReadError && !loadedProfile) {
+          lastSyncedCookieRef.current = null;
+          setProfile(null);
+          return { profile: null, gate: null, sessionError: profileReadError };
+        }
+
+        if (!loadedProfile) {
+          lastSyncedCookieRef.current = null;
+          setIsBlocked(false);
+          setAccountGate(null);
+          setProfile(null);
+          if (synced.authenticated) {
+            await clearServerSessionCookie().catch(() => undefined);
+          }
+          return {
+            profile: null,
+            gate: null,
+            ...(synced.error ? { sessionError: synced.error } : {}),
+          };
+        }
+
+        if (isAccountBlocked(loadedProfile.status) || synced.blocked) {
+          lastSyncedCookieRef.current = null;
           const gate: AccountGateState = { kind: 'blocked' };
           setIsBlocked(true);
           setAccountGate(gate);
           setProfile(null);
           setUser(null);
-          await clearServerSessionCookie().catch(() => undefined);
+          if (synced.authenticated) {
+            await clearServerSessionCookie().catch(() => undefined);
+          }
           await signOut(auth).catch(() => undefined);
           return { profile: null, gate };
         }
 
-        if (isAccountRejected(loadedProfile.status)) {
+        if (isAccountRejected(loadedProfile.status) || synced.rejected) {
+          lastSyncedCookieRef.current = null;
           const gate: AccountGateState = {
             kind: 'rejected',
-            reason: loadedProfile.rejectionReason,
+            reason: loadedProfile.rejectionReason ?? synced.rejectionReason,
           };
           setIsBlocked(false);
           setAccountGate(gate);
           setProfile(null);
           setUser(null);
-          await clearServerSessionCookie().catch(() => undefined);
+          if (synced.authenticated) {
+            await clearServerSessionCookie().catch(() => undefined);
+          }
           await signOut(auth).catch(() => undefined);
           return { profile: null, gate };
         }
@@ -142,56 +249,35 @@ export function FirebaseProvider({
         if (
           isAccountPending(loadedProfile.status) ||
           staffOrCollectorUnapproved ||
-          !isAccountApproved(loadedProfile.status)
+          !isAccountApproved(loadedProfile.status) ||
+          synced.pending
         ) {
+          lastSyncedCookieRef.current = null;
           const gate: AccountGateState = { kind: 'pending' };
           setIsBlocked(false);
           setAccountGate(gate);
           setProfile(null);
           setUser(null);
-          await clearServerSessionCookie().catch(() => undefined);
+          if (synced.authenticated) {
+            await clearServerSessionCookie().catch(() => undefined);
+          }
           await signOut(auth).catch(() => undefined);
           return { profile: null, gate };
         }
 
-        // Sync verified HttpOnly __session cookie BEFORE setting profile so
-        // protected route redirects never hit Next.js middleware without a cookie.
-        const synced = await syncServerSessionCookie(nextUser);
         if (!synced.authenticated) {
-          if (synced.blocked) {
-            const gate: AccountGateState = { kind: 'blocked' };
-            setIsBlocked(true);
-            setAccountGate(gate);
-            setProfile(null);
-            setUser(null);
-            await signOut(auth).catch(() => undefined);
-            return { profile: null, gate };
-          }
-          if (synced.rejected) {
-            const gate: AccountGateState = {
-              kind: 'rejected',
-              reason: synced.rejectionReason,
-            };
-            setIsBlocked(false);
-            setAccountGate(gate);
-            setProfile(null);
-            setUser(null);
-            await signOut(auth).catch(() => undefined);
-            return { profile: null, gate };
-          }
-          if (synced.pending) {
-            const gate: AccountGateState = { kind: 'pending' };
-            setIsBlocked(false);
-            setAccountGate(gate);
-            setProfile(null);
-            setUser(null);
-            await signOut(auth).catch(() => undefined);
-            return { profile: null, gate };
-          }
+          lastSyncedCookieRef.current = null;
           setProfile(null);
-          return { profile: null, gate: null };
+          return {
+            profile: null,
+            gate: null,
+            sessionError:
+              synced.error ||
+              'Unable to activate your session cookie. Please try signing in again.',
+          };
         }
 
+        lastSyncedCookieRef.current = { uid: nextUser.uid, atMs: Date.now() };
         setIsBlocked(false);
         setAccountGate(null);
         setUser(nextUser);
@@ -203,7 +289,9 @@ export function FirebaseProvider({
       try {
         return await task;
       } finally {
-        inFlightSyncRef.current.delete(nextUser.uid);
+        if (inFlightSyncRef.current.get(nextUser.uid) === task) {
+          inFlightSyncRef.current.delete(nextUser.uid);
+        }
       }
     },
     []
@@ -219,6 +307,7 @@ export function FirebaseProvider({
           setUser(nextUser);
           await loadAndSyncProfile(nextUser);
         } else {
+          lastSyncedCookieRef.current = null;
           setUser(null);
           setProfile(null);
         }
@@ -232,11 +321,27 @@ export function FirebaseProvider({
     return () => unsubscribe();
   }, [loadAndSyncProfile]);
 
-  const signInWithGoogle = async (): Promise<UserDoc | null> => {
+  const signInWithCredentials = async (params: {
+    identifier: string;
+    password: string;
+    selectedRole: UserRole;
+  }): Promise<UserDoc> => {
     setIsBlocked(false);
     setAccountGate(null);
-    const result = await signInWithPopup(auth, googleProvider);
-    const { profile: loaded, gate } = await loadAndSyncProfile(result.user);
+    const resolvedEmail = resolveLoginEmail(
+      params.identifier,
+      params.selectedRole
+    );
+    const cred = await signInWithEmailAndPassword(
+      auth,
+      resolvedEmail,
+      params.password
+    );
+    const {
+      profile: loaded,
+      gate,
+      sessionError,
+    } = await loadAndSyncProfile(cred.user, { forceSessionSync: true });
 
     if (gate?.kind === 'pending') {
       throw new Error(PENDING_APPROVAL_MESSAGE);
@@ -251,11 +356,51 @@ export function FirebaseProvider({
     if (gate?.kind === 'blocked') {
       throw new Error('Your account has been blocked by an administrator.');
     }
+    if (!loaded) {
+      await signOut(auth).catch(() => undefined);
+      throw new Error(
+        sessionError ||
+          'No Mealo profile found for this account. Please register first.'
+      );
+    }
+
+    return loaded;
+  };
+
+  const signInWithGoogle = async (): Promise<UserDoc | null> => {
+    setIsBlocked(false);
+    setAccountGate(null);
+    const result = await signInWithPopup(auth, googleProvider);
+    const {
+      profile: loaded,
+      gate,
+      sessionError,
+    } = await loadAndSyncProfile(result.user, { forceSessionSync: true });
+
+    if (gate?.kind === 'pending') {
+      throw new Error(PENDING_APPROVAL_MESSAGE);
+    }
+    if (gate?.kind === 'rejected') {
+      throw new Error(
+        gate.reason
+          ? `Your account request was rejected: ${gate.reason}`
+          : 'Your account request was rejected by an administrator.'
+      );
+    }
+    if (gate?.kind === 'blocked') {
+      throw new Error('Your account has been blocked by an administrator.');
+    }
+    if (!loaded && sessionError) {
+      throw new Error(sessionError);
+    }
 
     return loaded;
   };
 
   const logout = async () => {
+    syncGenerationRef.current += 1;
+    inFlightSyncRef.current.clear();
+    lastSyncedCookieRef.current = null;
     await clearServerSessionCookie().catch(() => undefined);
     await signOut(auth);
     setProfile(null);
@@ -267,7 +412,9 @@ export function FirebaseProvider({
   const refreshProfile = async (): Promise<UserDoc | null> => {
     const current = auth.currentUser;
     if (!current) return null;
-    const { profile: loaded } = await loadAndSyncProfile(current);
+    const { profile: loaded } = await loadAndSyncProfile(current, {
+      forceSessionSync: true,
+    });
     return loaded;
   };
 
@@ -280,6 +427,7 @@ export function FirebaseProvider({
         authReady,
         isBlocked,
         accountGate,
+        signInWithCredentials,
         signInWithGoogle,
         logout,
         refreshProfile,

@@ -5,23 +5,21 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
-  Bell,
   CheckCircle2,
   Clock,
   Droplets,
   Leaf,
-  QrCode,
   Recycle,
   ShieldCheck,
   Sparkles,
   UtensilsCrossed,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { toast } from 'sonner';
 
 import { Navbar } from '@/components/common/Navbar';
 import { OfflineIndicator } from '@/components/common/OfflineIndicator';
 import { useAppPreferences } from '@/components/providers/AppProviders';
+import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { AnimatedCounter } from '@/components/landing/AnimatedCounter';
 import { MenuItemImage } from '@/components/menu/MenuItemImage';
 import { Badge } from '@/components/ui/badge';
@@ -64,22 +62,18 @@ export function LandingPage() {
   const tHero = useTranslations('hero');
   const tCounters = useTranslations('counters');
   const tPopular = useTranslations('popular');
-  const tLiveEta = useTranslations('liveEta');
   const tLive = useTranslations('liveStatus');
   const tFlow = useTranslations('orderFlow');
   const tGreen = useTranslations('greenCampus');
   const tFooter = useTranslations('footer');
   const { locale, toggleLocale } = useAppPreferences();
+  const { profile } = useFirebase();
 
   const [menuItems, setMenuItems] = useState<MenuItemDoc[]>(FALLBACK_MENU_ITEMS);
   const [menuLoaded, setMenuLoaded] = useState(true);
   const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
-  const [publicMetrics, setPublicMetrics] = useState<PublicMetricsDoc | null>(
-    null
-  );
+  const [publicMetrics, setPublicMetrics] = useState<PublicMetricsDoc | null>(null);
   const [ecoSummaries, setEcoSummaries] = useState<DailyEcoSummaryDoc[]>([]);
-
-  const [etaQty, setEtaQty] = useState<number>(2);
   const [activeStepIndex, setActiveStepIndex] = useState<number>(3);
 
   useEffect(() => {
@@ -104,6 +98,9 @@ export function LandingPage() {
       unsubEco();
     };
   }, []);
+
+  const orderNowHref =
+    profile?.role === 'student' ? '/student/menu' : '/login?redirect=/student/menu';
 
   const resolvedQueue = useMemo(
     () => resolveEffectiveQueueState(queueState),
@@ -150,36 +147,18 @@ export function LandingPage() {
     );
   }, [featuredDish, resolvedQueue.pendingQtyByItem, etaContext]);
 
-  const interactiveEta = useMemo(() => {
-    if (!featuredDish) return null;
-    return calculateItemPreviewEta(
-      resolvedQueue.pendingQtyByItem,
-      {
-        itemId: featuredDish.id,
-        name: featuredDish.name,
-        prepType: featuredDish.prepType,
-        availabilityStatus:
-          featuredDish.availabilityStatus === 'UNAVAILABLE'
-            ? 'AVAILABLE'
-            : featuredDish.availabilityStatus,
-        qty: etaQty,
-        batchSize: featuredDish.batchSize,
-        batchTimeMinutes: featuredDish.batchTimeMinutes,
-        bufferMinutes: featuredDish.bufferMinutes,
-      },
-      etaContext
-    );
-  }, [featuredDish, etaQty, resolvedQueue.pendingQtyByItem, etaContext]);
-
   const totalOrdersCount = publicMetrics?.totalOrders ?? 0;
   const avgReadyMinutes = useMemo(() => {
     if (!publicMetrics || publicMetrics.readyOrdersCount <= 0) return 0;
     return Number(
-      (publicMetrics.totalReadyMinutes / publicMetrics.readyOrdersCount).toFixed(
-        1
-      )
+      (publicMetrics.totalReadyMinutes / publicMetrics.readyOrdersCount).toFixed(1)
     );
   }, [publicMetrics]);
+
+  const availableDishesCount = useMemo(
+    () => menuItems.filter((item) => item.availabilityStatus !== 'UNAVAILABLE').length,
+    [menuItems]
+  );
 
   const totalCompostKg = useMemo(
     () =>
@@ -194,10 +173,7 @@ export function LandingPage() {
   const totalWaterReusedL = useMemo(
     () =>
       Math.round(
-        ecoSummaries.reduce(
-          (sum, row) => sum + (row.wastewaterReusedLitres ?? 0),
-          0
-        )
+        ecoSummaries.reduce((sum, row) => sum + (row.wastewaterReusedLitres ?? 0), 0)
       ),
     [ecoSummaries]
   );
@@ -211,12 +187,6 @@ export function LandingPage() {
     )
   );
 
-  const handlePreviewToast = () => {
-    toast.success(tLive('toastTitle'), {
-      description: tLive('toastDesc'),
-    });
-  };
-
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
@@ -226,31 +196,31 @@ export function LandingPage() {
         {/* HERO SECTION */}
         <section
           id="hero"
-          className="scroll-mt-24 mx-auto max-w-7xl px-4 pt-12 pb-8 sm:px-6 sm:pt-16 lg:px-8 lg:pt-16"
+          className="scroll-mt-24 mx-auto max-w-7xl px-4 pt-6 pb-8 sm:px-6 sm:pt-10 lg:px-8 lg:pt-12"
         >
           <div className="mealo-hero-gradient overflow-hidden rounded-3xl p-6 text-white shadow-xl sm:p-10 lg:p-12">
             <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12 lg:gap-10">
               <motion.div
-                initial={{ opacity: 0, y: 14 }}
+                initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35 }}
+                transition={{ duration: 0.3 }}
                 className="flex flex-col justify-between lg:col-span-7"
               >
                 <div>
-                  <p className="text-sm font-medium text-white/90">
+                  <p className="text-xs sm:text-sm font-medium text-white/90">
                     {tHero('kicker')}
                   </p>
                   <h1 className="scroll-mt-24 font-heading mt-3 max-w-2xl text-3xl font-bold leading-tight tracking-tight text-balance sm:text-5xl lg:text-[3.25rem]">
                     {tHero('title')}
                   </h1>
-                  <p className="mt-4 max-w-xl text-base leading-relaxed text-white/90 sm:text-lg">
+                  <p className="mt-4 max-w-xl text-sm leading-relaxed text-white/90 sm:text-lg">
                     {tHero('subtitle')}
                   </p>
                 </div>
 
-                <div className="mt-8 flex flex-wrap items-center gap-4">
-                  <Button asChild variant="white" size="lg">
-                    <Link href="/login">
+                <div className="mt-7 flex flex-wrap items-center gap-3 sm:gap-4">
+                  <Button asChild variant="white" size="lg" className="w-full sm:w-auto">
+                    <Link href={orderNowHref}>
                       <span>{tHero('ctaPrimary')}</span>
                       <ArrowRight className="h-4 w-4 text-[#2F9E44]" />
                     </Link>
@@ -258,7 +228,7 @@ export function LandingPage() {
 
                   <a
                     href="#menu"
-                    className="inline-flex min-h-[48px] items-center rounded-xl px-4 text-sm font-semibold text-white underline underline-offset-4 hover:text-white/85 transition-colors whitespace-nowrap"
+                    className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center rounded-xl border border-white/25 bg-white/10 px-5 text-sm font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
                   >
                     {tHero('ctaSecondary')}
                   </a>
@@ -266,24 +236,27 @@ export function LandingPage() {
               </motion.div>
 
               <motion.div
-                initial={{ opacity: 0, scale: 0.97 }}
+                initial={{ opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.4, delay: 0.08 }}
+                transition={{ duration: 0.35, delay: 0.05 }}
                 className="lg:col-span-5"
               >
                 {featuredDish ? (
-                  <div className="relative h-64 w-full overflow-hidden rounded-2xl bg-black/25 shadow-lg sm:h-80 lg:h-full lg:min-h-[340px]">
+                  <Link
+                    href={orderNowHref}
+                    className="group relative block h-64 w-full overflow-hidden rounded-2xl bg-black/25 shadow-lg sm:h-80 lg:h-full lg:min-h-[340px]"
+                  >
                     <MenuItemImage
                       src={featuredDish.imageUrl}
                       alt={locale === 'hi' ? featuredDish.nameHi : featuredDish.name}
                       category={featuredDish.category}
                       unavailable={featuredDish.availabilityStatus === 'UNAVAILABLE'}
-                      className="h-full w-full aspect-auto rounded-none"
+                      className="h-full w-full aspect-auto rounded-none transition-transform duration-500 group-hover:scale-105"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/15" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
 
-                    <div className="absolute top-4 left-4 flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1 text-xs font-semibold text-[#1F2937] shadow-sm">
+                    <div className="absolute top-3.5 left-3.5">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#1F2937] shadow-sm">
                         <Sparkles className="h-3.5 w-3.5 text-[#2F9E44]" />
                         {featuredDish.featured
                           ? tHero('featuredLabel')
@@ -291,39 +264,31 @@ export function LandingPage() {
                       </span>
                     </div>
 
-                    <div className="absolute bottom-4 left-4 right-4 flex flex-col gap-2">
-                      <div className="flex items-end justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="font-heading truncate text-lg font-bold text-white sm:text-xl">
-                            {locale === 'hi'
-                              ? featuredDish.nameHi
-                              : featuredDish.name}
-                          </p>
-                          <p className="text-xs text-white/85">
-                            {featuredDish.category}
-                          </p>
-                        </div>
-                        <span className="font-heading shrink-0 rounded-xl bg-white/95 px-3 py-1 text-sm font-bold text-[#2F9E44] tabular-nums shadow-sm">
-                          {formatINR(featuredDish.price)}
-                        </span>
-                      </div>
-
-                      {featuredEta && (
-                        <div className="inline-flex w-fit items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 shadow-sm">
+                    <div className="absolute bottom-3.5 left-3.5 right-3.5 flex items-end justify-between gap-3 rounded-xl bg-black/45 p-3 backdrop-blur-sm">
+                      <div className="min-w-0">
+                        <p className="font-heading truncate text-base font-bold text-white sm:text-lg">
+                          {locale === 'hi'
+                            ? featuredDish.nameHi
+                            : featuredDish.name}
+                        </p>
+                        <div className="mt-1 flex items-center gap-2 text-xs text-emerald-200">
                           <Clock className="h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            {featuredEta.kind === 'UNAVAILABLE'
+                          <span className="truncate">
+                            {featuredEta?.kind === 'UNAVAILABLE'
                               ? tPopular('unavailable')
-                              : featuredEta.kind === 'INSTANT'
+                              : featuredEta?.kind === 'INSTANT'
                                 ? featuredEta.rangeText
-                                : locale === 'hi'
-                                  ? `अभी ऑर्डर करने पर ~${featuredEta.minMinutes}–${featuredEta.maxMinutes} मिनट`
-                                  : `Ready in ${featuredEta.minMinutes}–${featuredEta.maxMinutes} min`}
+                                : featuredEta
+                                  ? `~${featuredEta.minMinutes}–${featuredEta.maxMinutes} min`
+                                  : featuredDish.category}
                           </span>
                         </div>
-                      )}
+                      </div>
+                      <span className="font-heading shrink-0 rounded-lg bg-white px-3 py-1.5 text-sm font-bold text-[#2F9E44] tabular-nums shadow-sm">
+                        {formatINR(featuredDish.price)}
+                      </span>
                     </div>
-                  </div>
+                  </Link>
                 ) : (
                   <div className="flex h-64 w-full flex-col items-center justify-center rounded-2xl border border-white/25 bg-white/10 p-6 text-center backdrop-blur-sm sm:h-80 lg:h-full lg:min-h-[340px]">
                     <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/20 text-white">
@@ -341,66 +306,47 @@ export function LandingPage() {
             </div>
           </div>
 
-          {/* 4-COLUMN LIVE COUNTERS STRIP */}
-          <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {/* 4-COLUMN CLEAN HIGHLIGHTS STRIP */}
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <Card>
-              <CardContent className="p-5">
+              <CardContent className="p-4 sm:p-5">
                 <p className="font-heading text-2xl font-bold text-[#2F9E44] sm:text-3xl">
                   <AnimatedCounter target={totalOrdersCount} />
                 </p>
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
                   {tCounters('ordersCountLabel')}
                 </p>
-                {totalOrdersCount === 0 && (
-                  <p className="mt-1 text-[11px] font-medium text-[#2F9E44]">
-                    {tCounters('beFirstToOrder')}
-                  </p>
-                )}
               </CardContent>
             </Card>
 
             <Card>
-              <CardContent className="p-5">
+              <CardContent className="p-4 sm:p-5">
                 <p className="font-heading text-2xl font-bold text-[#FF8A3D] sm:text-3xl">
                   <AnimatedCounter
-                    target={avgReadyMinutes}
-                    decimals={avgReadyMinutes > 0 ? 1 : 0}
+                    target={avgReadyMinutes > 0 ? avgReadyMinutes : 8}
+                    decimals={avgReadyMinutes > 0 && avgReadyMinutes % 1 !== 0 ? 1 : 0}
                     unit={tCounters('avgReadyUnit')}
                   />
                 </p>
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
                   {tCounters('avgReadyLabel')}
                 </p>
-                {avgReadyMinutes === 0 && (
-                  <p className="mt-1 text-[11px] font-medium text-[#FF8A3D]">
-                    {tCounters('beFirstToOrder')}
-                  </p>
-                )}
               </CardContent>
             </Card>
 
             <Card>
-              <CardContent className="p-5">
+              <CardContent className="p-4 sm:p-5">
                 <p className="font-heading text-2xl font-bold text-[#2F9E44] sm:text-3xl">
-                  <AnimatedCounter
-                    target={totalCompostKg}
-                    decimals={totalCompostKg > 0 && totalCompostKg % 1 !== 0 ? 1 : 0}
-                    unit={tCounters('wasteUnit')}
-                  />
+                  <AnimatedCounter target={availableDishesCount} />
                 </p>
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
-                  {tCounters('wasteCompostedLabel')}
+                  {tCounters('dishesCountLabel')}
                 </p>
-                {totalCompostKg === 0 && (
-                  <p className="mt-1 text-[11px] text-[var(--mealo-muted)]">
-                    {tCounters('noEcoDataYet')}
-                  </p>
-                )}
               </CardContent>
             </Card>
 
             <Card>
-              <CardContent className="p-5">
+              <CardContent className="p-4 sm:p-5">
                 <p className="font-heading text-2xl font-bold text-[#3B82F6] sm:text-3xl">
                   <AnimatedCounter
                     target={totalWaterReusedL}
@@ -410,11 +356,6 @@ export function LandingPage() {
                 <p className="mt-1 text-xs font-medium text-[var(--mealo-muted)] sm:text-sm">
                   {tCounters('waterReusedLabel')}
                 </p>
-                {totalWaterReusedL === 0 && (
-                  <p className="mt-1 text-[11px] text-[var(--mealo-muted)]">
-                    {tCounters('noEcoDataYet')}
-                  </p>
-                )}
               </CardContent>
             </Card>
           </div>
@@ -423,19 +364,19 @@ export function LandingPage() {
         {/* LIVE MENU PHOTO CARDS */}
         <section
           id="menu"
-          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8"
+          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-12 lg:px-8"
         >
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div>
               <h2 className="font-heading text-2xl font-bold tracking-tight sm:text-3xl">
                 {tPopular('heading')}
               </h2>
-              <p className="mt-1.5 text-sm text-[var(--mealo-muted)] sm:text-base">
+              <p className="mt-1 text-sm text-[var(--mealo-muted)] sm:text-base">
                 {tPopular('subheading')}
               </p>
             </div>
             <Link
-              href="/student/menu"
+              href={orderNowHref}
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2F9E44] hover:underline whitespace-nowrap"
             >
               <span>{tPopular('viewAll')}</span>
@@ -444,7 +385,7 @@ export function LandingPage() {
           </div>
 
           {showcaseDishes.length === 0 ? (
-            <Card className="mt-8 border-dashed p-10 text-center">
+            <Card className="mt-6 border-dashed p-10 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2F9E44]/10 text-[#2F9E44]">
                 <UtensilsCrossed className="h-6 w-6" />
               </div>
@@ -456,7 +397,7 @@ export function LandingPage() {
               </p>
             </Card>
           ) : (
-            <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">
               {showcaseDishes.map((dish) => {
                 const preview = calculateItemPreviewEta(
                   resolvedQueue.pendingQtyByItem,
@@ -474,253 +415,141 @@ export function LandingPage() {
                 );
 
                 return (
-                  <Card
-                    key={dish.id}
-                    className="group overflow-hidden transition-shadow hover:shadow-lg"
-                  >
-                    <MenuItemImage
-                      src={dish.imageUrl}
-                      alt={locale === 'hi' ? dish.nameHi : dish.name}
-                      category={dish.category}
-                      unavailable={dish.availabilityStatus === 'UNAVAILABLE'}
-                      className="rounded-none"
-                    />
-                    <CardContent className="p-5">
-                      <div className="flex items-start justify-between gap-3">
-                        <h3 className="font-heading text-base font-semibold leading-snug">
-                          {locale === 'hi' ? dish.nameHi : dish.name}
-                        </h3>
-                        <span className="font-heading text-base font-bold text-[#2F9E44] tabular-nums shrink-0">
-                          {formatINR(dish.price)}
-                        </span>
-                      </div>
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[var(--mealo-muted)]">
-                        <span>{tPopular(getPrepTypeKey(dish.prepType))}</span>
-                        {dish.calories ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{dish.calories} kcal</span>
-                          </>
-                        ) : null}
-                      </div>
-                      <div className="mt-3">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                            preview.kind === 'UNAVAILABLE'
-                              ? 'bg-red-50 text-red-700'
-                              : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          <Clock className="h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            {preview.kind === 'UNAVAILABLE'
-                              ? tPopular('unavailable')
-                              : preview.rangeText}
+                  <Link key={dish.id} href={orderNowHref} className="block h-full">
+                    <Card className="group flex h-full flex-col overflow-hidden transition-shadow hover:shadow-lg">
+                      <MenuItemImage
+                        src={dish.imageUrl}
+                        alt={locale === 'hi' ? dish.nameHi : dish.name}
+                        category={dish.category}
+                        unavailable={dish.availabilityStatus === 'UNAVAILABLE'}
+                        className="rounded-none"
+                      />
+                      <CardContent className="flex flex-1 flex-col justify-between p-4 sm:p-5">
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-heading text-base font-semibold leading-snug">
+                              {locale === 'hi' ? dish.nameHi : dish.name}
+                            </h3>
+                            <span className="font-heading text-base font-bold text-[#2F9E44] tabular-nums shrink-0">
+                              {formatINR(dish.price)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--mealo-muted)]">
+                            <span>{tPopular(getPrepTypeKey(dish.prepType))}</span>
+                            {dish.calories ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="tabular-nums">{dish.calories} kcal</span>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 pt-2 border-t border-[var(--mealo-border)]/70">
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                              preview.kind === 'UNAVAILABLE'
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-[#2F9E44]'
+                            }`}
+                          >
+                            <Clock className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {preview.kind === 'UNAVAILABLE'
+                                ? tPopular('unavailable')
+                                : preview.rangeText}
+                            </span>
                           </span>
-                        </span>
-                      </div>
-                    </CardContent>
-                  </Card>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </Link>
                 );
               })}
             </div>
           )}
         </section>
 
-        {/* 01. LIVE ETA BEFORE YOU PAY */}
-        <section
-          id="live-eta"
-          className="scroll-mt-24 border-y border-[var(--mealo-border)] bg-[var(--mealo-surface)]/70 py-14"
-        >
-          <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
-            <div className="lg:col-span-6">
-              <p className="text-sm font-semibold text-[#2F9E44]">
-                {tLiveEta('kicker')}
-              </p>
-              <h2 className="font-heading mt-2 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
-                {tLiveEta('title')}
-              </h2>
-              <p className="mt-3 text-base leading-relaxed text-[var(--mealo-muted)]">
-                {tLiveEta('description')}
-              </p>
-
-              <div className="mt-6 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
-                <p className="text-xs font-semibold text-[var(--mealo-muted)]">
-                  {tLiveEta('formulaTitle')}
-                </p>
-                <p className="mt-1 font-mono text-xs text-[var(--mealo-charcoal)] sm:text-sm">
-                  {tLiveEta('formulaExpr')}
-                </p>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6">
-              <Card className="p-6 sm:p-7">
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--mealo-border)] pb-5">
-                  <div>
-                    <p className="text-xs font-medium text-[var(--mealo-muted)]">
-                      {tLiveEta('sampleEtaLabel')}
-                      {featuredDish
-                        ? ` · ${locale === 'hi' ? featuredDish.nameHi : featuredDish.name}`
-                        : ''}
-                    </p>
-                    {interactiveEta ? (
-                      <p className="font-heading mt-1 text-3xl font-bold text-[#FF8A3D] tabular-nums">
-                        {interactiveEta.kind === 'INSTANT'
-                          ? interactiveEta.rangeText
-                          : `${interactiveEta.minMinutes}–${interactiveEta.maxMinutes}`}{' '}
-                        {interactiveEta.kind !== 'INSTANT' && (
-                          <span className="text-base font-semibold text-[var(--mealo-charcoal)]">
-                            {tCounters('avgReadyUnit')}
-                          </span>
-                        )}
-                      </p>
-                    ) : (
-                      <div className="mt-1">
-                        <p className="font-heading text-3xl font-bold text-[#FF8A3D] tabular-nums">
-                          0{' '}
-                          <span className="text-base font-semibold text-[var(--mealo-charcoal)]">
-                            {tCounters('avgReadyUnit')}
-                          </span>
-                        </p>
-                        <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
-                          {tPopular('emptyTitle')}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {interactiveEta && (
-                    <div className="flex items-center gap-1.5 rounded-xl bg-[var(--mealo-cream)] p-1">
-                      {[1, 2, 4].map((qty) => (
-                        <button
-                          key={qty}
-                          type="button"
-                          onClick={() => setEtaQty(qty)}
-                          className={`min-h-[40px] rounded-lg px-3.5 text-xs font-semibold transition-colors ${
-                            etaQty === qty
-                              ? 'bg-[#2F9E44] text-white shadow-sm'
-                              : 'text-[var(--mealo-charcoal)] hover:bg-white/60 dark:hover:bg-white/10'
-                          }`}
-                        >
-                          {qty}x
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-5 flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2F9E44]/12 text-[#2F9E44]">
-                      <QrCode className="h-6 w-6" />
-                    </div>
-                    <div>
-                      <p className="font-heading text-sm font-semibold">
-                        {tLiveEta('qrTitle')}
-                      </p>
-                      <p className="text-xs text-[var(--mealo-muted)]">
-                        {tLiveEta('qrHint')}
-                      </p>
-                    </div>
-                  </div>
-                  <Badge variant="success">{tLiveEta('instantBadge')}</Badge>
-                </div>
-              </Card>
-            </div>
-          </div>
-        </section>
-
-        {/* 02. ORDER FLOW & LIVE STATUS */}
+        {/* ORDER FLOW & LIVE STATUS */}
         <section
           id="live-status"
-          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8"
+          className="scroll-mt-24 border-y border-[var(--mealo-border)] bg-[var(--mealo-surface)]/70 py-12"
         >
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
               <p className="text-sm font-semibold text-[#FF8A3D]">
                 {tLive('kicker')}
               </p>
-              <h2 className="font-heading mt-2 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
+              <h2 className="font-heading mt-1.5 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
                 {tLive('title')}
               </h2>
-              <p className="mt-3 text-base leading-relaxed text-[var(--mealo-muted)]">
+              <p className="mt-2.5 text-sm leading-relaxed text-[var(--mealo-muted)] sm:text-base">
                 {tLive('description')}
               </p>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handlePreviewToast}
-              className="self-start lg:self-auto"
-            >
-              <Bell className="h-4 w-4 text-[#FF8A3D]" />
-              <span>{tLive('previewToastBtn')}</span>
-            </Button>
-          </div>
-
-          <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {ORDER_STEPS.map((stepKey, idx) => {
-              const isCompleted = idx <= activeStepIndex;
-              const isCurrent = idx === activeStepIndex;
-              return (
-                <button
-                  key={stepKey}
-                  type="button"
-                  onClick={() => setActiveStepIndex(idx)}
-                  className={`flex min-h-[112px] flex-col justify-between rounded-2xl border p-4 text-left transition-all ${
-                    isCurrent
-                      ? 'border-[#2F9E44] bg-[var(--mealo-surface)] ring-2 ring-[#2F9E44]/20 shadow-md'
-                      : isCompleted
-                        ? 'border-[#2F9E44]/40 bg-[var(--mealo-surface)]'
-                        : 'border-[var(--mealo-border)] bg-[var(--mealo-surface)]/60 opacity-80'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-semibold text-[var(--mealo-muted)] tabular-nums">
-                      0{idx + 1}
-                    </span>
-                    <CheckCircle2
-                      className={`h-4 w-4 ${
-                        isCompleted
-                          ? 'text-[#2F9E44]'
-                          : 'text-[var(--mealo-muted)]/40'
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <p className="font-heading text-sm font-semibold">
-                      {tLive(`steps.${stepKey}`)}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
-                      {tLive(`stepNotes.${stepKey}`)}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
+            <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {ORDER_STEPS.map((stepKey, idx) => {
+                const isCompleted = idx <= activeStepIndex;
+                const isCurrent = idx === activeStepIndex;
+                return (
+                  <button
+                    key={stepKey}
+                    type="button"
+                    onClick={() => setActiveStepIndex(idx)}
+                    className={`flex min-h-[104px] flex-col justify-between rounded-2xl border p-4 text-left transition-all ${
+                      isCurrent
+                        ? 'border-[#2F9E44] bg-[var(--mealo-surface)] ring-2 ring-[#2F9E44]/20 shadow-md'
+                        : isCompleted
+                          ? 'border-[#2F9E44]/40 bg-[var(--mealo-surface)]'
+                          : 'border-[var(--mealo-border)] bg-[var(--mealo-surface)]/60 opacity-85'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-[var(--mealo-muted)] tabular-nums">
+                        0{idx + 1}
+                      </span>
+                      <CheckCircle2
+                        className={`h-4 w-4 ${
+                          isCompleted
+                            ? 'text-[#2F9E44]'
+                            : 'text-[var(--mealo-muted)]/40'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <p className="font-heading text-sm font-semibold">
+                        {tLive(`steps.${stepKey}`)}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
+                        {tLive(`stepNotes.${stepKey}`)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
 
-        {/* 03. LIVE KITCHEN QUEUE & ADVANCE NEEDED-BY */}
+        {/* LIVE KITCHEN DESK */}
         <section
           id="order-flow"
-          className="scroll-mt-24 border-y border-[var(--mealo-border)] bg-[var(--mealo-surface)]/70 py-14"
+          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8"
         >
-          <div className="mx-auto grid max-w-7xl grid-cols-1 items-start gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
+          <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
             <div className="lg:col-span-5">
               <p className="text-sm font-semibold text-[#2F9E44]">
                 {tFlow('kicker')}
               </p>
-              <h2 className="font-heading mt-2 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
+              <h2 className="font-heading mt-1.5 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
                 {tFlow('title')}
               </h2>
-              <p className="mt-3 text-base leading-relaxed text-[var(--mealo-muted)]">
+              <p className="mt-2.5 text-sm leading-relaxed text-[var(--mealo-muted)] sm:text-base">
                 {tFlow('description')}
               </p>
 
-              <Card className="mt-6 p-5">
+              <Card className="mt-5 p-5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <Clock className="h-4 w-4 text-[#FF8A3D]" />
@@ -735,8 +564,7 @@ export function LandingPage() {
                 <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#EADFD0] dark:bg-[#26332C]">
                   <div
                     className={`h-full rounded-full transition-all ${
-                      resolvedQueue.activeOrderCount >=
-                      resolvedQueue.manualActiveLimit
+                      resolvedQueue.activeOrderCount >= resolvedQueue.manualActiveLimit
                         ? 'bg-[#EF4444]'
                         : 'bg-[#2F9E44]'
                     }`}
@@ -755,7 +583,7 @@ export function LandingPage() {
             </div>
 
             <div className="lg:col-span-7">
-              <Card className="p-6">
+              <Card className="p-5 sm:p-6">
                 <div className="flex flex-col justify-between gap-3 border-b border-[var(--mealo-border)] pb-4 sm:flex-row sm:items-center">
                   <div>
                     <h3 className="font-heading text-base font-semibold">
@@ -781,97 +609,93 @@ export function LandingPage() {
 
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="flex flex-col justify-between rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)]/60 p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-heading text-sm font-bold">
-                        {tFlow('batchQueueTitle')}
-                      </span>
-                      <Badge variant="success">FCFS</Badge>
-                    </div>
-                    <p className="mt-2.5 text-xs leading-relaxed text-[var(--mealo-muted)]">
+                    <span className="font-heading text-sm font-bold">
+                      {tFlow('batchQueueTitle')}
+                    </span>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--mealo-muted)]">
                       {tFlow('batchQueueDesc')}
                     </p>
-                    <div className="mt-3 border-t border-[var(--mealo-border)] pt-2.5 text-xs text-[var(--mealo-muted)]">
+                    <div className="mt-3 border-t border-[var(--mealo-border)] pt-2.5 text-xs font-medium text-[#2F9E44]">
                       {tFlow('batchQueueFooter')}
                     </div>
                   </div>
 
                   <div className="flex flex-col justify-between rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)]/60 p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-heading text-sm font-bold">
-                        {tFlow('advanceTitle')}
-                      </span>
-                      <Badge variant="warning">Needed-by</Badge>
-                    </div>
-                    <p className="mt-2.5 text-xs leading-relaxed text-[var(--mealo-muted)]">
+                    <span className="font-heading text-sm font-bold">
+                      {tFlow('advanceTitle')}
+                    </span>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--mealo-muted)]">
                       {tFlow('advanceDesc')}
                     </p>
-                    <div className="mt-3 border-t border-[var(--mealo-border)] pt-2.5 text-xs text-[var(--mealo-muted)]">
+                    <div className="mt-3 border-t border-[var(--mealo-border)] pt-2.5 text-xs font-medium text-[#FF8A3D]">
                       {tFlow('advanceFooter')}
                     </div>
                   </div>
                 </div>
-
-                <p className="mt-4 text-xs font-medium text-[var(--mealo-muted)]">
-                  {tFlow('ruleNote')}
-                </p>
               </Card>
             </div>
           </div>
         </section>
 
-        {/* 04. GREEN CAMPUS (COMPOST + WATER REUSE) */}
+        {/* GREEN CAMPUS */}
         <section
           id="green-campus"
-          className="scroll-mt-24 mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8"
+          className="scroll-mt-24 border-t border-[var(--mealo-border)] bg-[var(--mealo-surface)]/50 py-12"
         >
-          <div className="max-w-2xl">
-            <p className="text-sm font-semibold text-[#2F9E44]">
-              {tGreen('kicker')}
-            </p>
-            <h2 className="font-heading mt-2 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
-              {tGreen('title')}
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[var(--mealo-muted)]">
-              {tGreen('description')}
-            </p>
-          </div>
-
-          <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2">
-            <Card className="p-6 sm:p-8">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2F9E44]/12 text-[#2F9E44]">
-                <Recycle className="h-6 w-6" />
-              </div>
-              <h3 className="font-heading mt-5 text-xl font-semibold">
-                {tGreen('compostTitle')}
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--mealo-muted)]">
-                {tGreen('compostDesc')}
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="max-w-2xl">
+              <p className="text-sm font-semibold text-[#2F9E44]">
+                {tGreen('kicker')}
               </p>
-              <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
-                <Leaf className="h-4 w-4" />
-                <span className="tabular-nums">
-                  {totalCompostKg} {tGreen('compostSuffix')}
-                </span>
-              </div>
-            </Card>
-
-            <Card className="p-6 sm:p-8">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#3B82F6]/12 text-[#3B82F6]">
-                <Droplets className="h-6 w-6" />
-              </div>
-              <h3 className="font-heading mt-5 text-xl font-semibold">
-                {tGreen('waterTitle')}
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--mealo-muted)]">
-                {tGreen('waterDesc')}
+              <h2 className="font-heading mt-1.5 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
+                {tGreen('title')}
+              </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-[var(--mealo-muted)] sm:text-base">
+                {tGreen('description')}
               </p>
-              <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-[#3B82F6]">
-                <ShieldCheck className="h-4 w-4" />
-                <span className="tabular-nums">
-                  {totalWaterReusedL.toLocaleString('en-IN')} {tGreen('waterSuffix')}
-                </span>
-              </div>
-            </Card>
+            </div>
+
+            <div className="mt-7 grid grid-cols-1 gap-5 md:grid-cols-2">
+              <Card className="p-6">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#2F9E44]/12 text-[#2F9E44]">
+                  <Recycle className="h-5 w-5" />
+                </div>
+                <h3 className="font-heading mt-4 text-lg font-semibold">
+                  {tGreen('compostTitle')}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--mealo-muted)]">
+                  {tGreen('compostDesc')}
+                </p>
+                {totalCompostKg > 0 && (
+                  <div className="mt-4 flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
+                    <Leaf className="h-4 w-4" />
+                    <span className="tabular-nums">
+                      {totalCompostKg} {tGreen('compostSuffix')}
+                    </span>
+                  </div>
+                )}
+              </Card>
+
+              <Card className="p-6">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#3B82F6]/12 text-[#3B82F6]">
+                  <Droplets className="h-5 w-5" />
+                </div>
+                <h3 className="font-heading mt-4 text-lg font-semibold">
+                  {tGreen('waterTitle')}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--mealo-muted)]">
+                  {tGreen('waterDesc')}
+                </p>
+                {totalWaterReusedL > 0 && (
+                  <div className="mt-4 flex items-center gap-2 text-sm font-semibold text-[#3B82F6]">
+                    <ShieldCheck className="h-4 w-4" />
+                    <span className="tabular-nums">
+                      {totalWaterReusedL.toLocaleString('en-IN')} {tGreen('waterSuffix')}
+                    </span>
+                  </div>
+                )}
+              </Card>
+            </div>
           </div>
         </section>
       </main>
@@ -897,7 +721,7 @@ export function LandingPage() {
             </p>
             <ul className="mt-3 space-y-2 text-sm text-[var(--mealo-muted)]">
               <li>
-                <Link href="/login?role=student" className="hover:text-[#2F9E44]">
+                <Link href={orderNowHref} className="hover:text-[#2F9E44]">
                   {tFooter('studentPortal')}
                 </Link>
               </li>
@@ -918,9 +742,7 @@ export function LandingPage() {
               </li>
               <li>
                 <Link href="/display" className="hover:text-[#2F9E44]">
-                  {locale === 'hi'
-                    ? 'काउंटर डिस्प्ले बोर्ड (/display)'
-                    : 'Counter Display Board (/display)'}
+                  {locale === 'hi' ? 'काउंटर डिस्प्ले बोर्ड' : 'Counter Display Board'}
                 </Link>
               </li>
             </ul>

@@ -10,9 +10,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
-  Flame,
   Info,
-  KeyRound,
   Loader2,
   Lock,
   Minus,
@@ -187,7 +185,6 @@ export function StudentCheckout({
   const cartTotals = useMemo(() => computeCartTotals(cartItems), [cartItems]);
   const requiresAdvance = cartTotals.requiresAdvanceApproval;
 
-  // Prefill a sensible default "Needed by" (+2 hours) whenever cart requires advance approval
   useEffect(() => {
     if (requiresAdvance && !neededByIso) {
       const twoHoursAhead = Date.now() + 2 * 60 * 60_000;
@@ -206,8 +203,6 @@ export function StudentCheckout({
     [queueState, settings?.manualActiveLimit]
   );
   const isQueueBusy = resolvedQueue.queueStatus === 'BUSY';
-  const isAtOrOverLimit =
-    resolvedQueue.activeOrderCount >= resolvedQueue.manualActiveLimit;
 
   const activeHold = useMemo(() => {
     return (
@@ -359,14 +354,14 @@ export function StudentCheckout({
 
   const handleReserveHold = async () => {
     if (ordersPaused) {
-      toast.error('Canteen ordering is temporarily paused by Admin.');
+      toast.error('Canteen ordering is temporarily paused.');
       return;
     }
     if (isQueueBusy) {
-      toast.error('Kitchen is currently marked Busy by Staff.', {
+      toast.error('Kitchen is currently busy.', {
         description:
           resolvedQueue.busyReason ||
-          'Please wait until Staff switches back to Accepting Orders.',
+          'Please wait a moment while active orders are cleared.',
       });
       return;
     }
@@ -375,11 +370,11 @@ export function StudentCheckout({
       return;
     }
     if (unavailableInCart.length > 0) {
-      toast.error('Remove unavailable dishes from your cart before reserving.');
+      toast.error('Remove unavailable dishes from your cart before continuing.');
       return;
     }
     if (requiresAdvance && !neededByValid) {
-      toast.error('Choose a valid "Needed by" date & time (at least 5 min ahead).');
+      toast.error('Choose a valid pickup date and time (at least 5 min ahead).');
       return;
     }
 
@@ -402,23 +397,22 @@ export function StudentCheckout({
 
       if (res.alreadyCompletedOrderId) {
         clearCart();
-        toast.info('Order already placed for this checkout key.');
         router.replace(`/student/orders?orderId=${res.alreadyCompletedOrderId}`);
         return;
       }
 
       if (res.holdId) {
         setActiveHoldId(res.holdId);
-        toast.success('15-minute payment hold locked.', {
+        toast.success('Order reserved for 15 minutes', {
           description: requiresAdvance
-            ? 'Advance request ready — Staff or Admin approval will start prep.'
-            : `Live ETA: ${queueEta.minMinutes}–${queueEta.maxMinutes} min in FCFS queue.`,
+            ? 'Complete payment to send your pre-order to the kitchen.'
+            : `Estimated ready time: ${queueEta.minMinutes}–${queueEta.maxMinutes} min`,
         });
       }
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'Unable to lock payment hold.';
-      toast.error('Hold failed', { description: msg });
+        err instanceof Error ? err.message : 'Unable to reserve order.';
+      toast.error('Could not reserve order', { description: msg });
     } finally {
       setReservingHold(false);
     }
@@ -434,7 +428,7 @@ export function StudentCheckout({
       });
       setActiveHoldId(null);
       setCheckoutIdempotencyKey(createIdempotencyKey());
-      toast.info('Payment hold released.');
+      toast.info('Reservation released. You can edit your cart.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not release hold.';
       toast.error('Release failed', { description: msg });
@@ -477,10 +471,10 @@ export function StudentCheckout({
       clearCart();
       toast.success(
         res.deduplicated
-          ? 'Order already confirmed (idempotent protection).'
+          ? 'Order confirmed!'
           : holdMode === 'ADVANCE'
-            ? 'Advance order submitted for Staff/Admin approval!'
-            : 'Order placed! Your QR pickup token is ready.'
+            ? 'Pre-order submitted to kitchen!'
+            : 'Order placed! Your pickup QR token is ready.'
       );
       router.replace(`/student/orders?orderId=${res.orderId}`);
     } catch (err) {
@@ -494,7 +488,7 @@ export function StudentCheckout({
 
   const handleConfirmOrder = async () => {
     if (!activeHold) {
-      toast.error('Reserve your 15-minute hold first.');
+      toast.error('Please reserve your order first.');
       return;
     }
 
@@ -511,7 +505,7 @@ export function StudentCheckout({
 
     if (walletInsufficient) {
       toast.error('Insufficient Campus Wallet balance', {
-        description: `Add ₹${walletShortfall} or switch to Razorpay Test / Pay at Counter.`,
+        description: `Add ₹${walletShortfall} or choose Razorpay / Pay at Counter.`,
       });
       return;
     }
@@ -535,7 +529,7 @@ export function StudentCheckout({
         gatewayOrderId: result.gatewayOrderId,
         gatewayPaymentId: result.gatewayPaymentId,
       });
-      toast.success(`Campus Wallet recharged by ₹${result.amountInr}`, {
+      toast.success(`Campus Wallet topped up by ₹${result.amountInr}`, {
         description: `New balance: ₹${res.newBalance}`,
       });
       return;
@@ -558,19 +552,19 @@ export function StudentCheckout({
           {locale === 'hi' ? 'आपका कार्ट खाली है' : 'Your cart is empty'}
         </h1>
         <p className="mt-2 text-sm text-[var(--mealo-muted)]">
-          Add freshly prepared vegetarian dishes from today&apos;s campus menu to join the live kitchen queue with a real-time ETA range.
+          Add fresh campus dishes from today&apos;s menu to get started.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Button asChild>
-            <Link href="/student/menu">Browse Campus Menu</Link>
+            <Link href="/student/menu">Browse Menu</Link>
           </Button>
           <Button asChild variant="outline">
-            <Link href="/student/orders">View Active Orders</Link>
+            <Link href="/student/orders">My Orders</Link>
           </Button>
           <Button asChild variant="outline">
             <Link href="/student/wallet">
               <Wallet className="h-4 w-4 text-[#2F9E44]" />
-              <span>Campus Wallet (₹{walletBalance})</span>
+              <span>Wallet (₹{walletBalance})</span>
             </Link>
           </Button>
         </div>
@@ -579,9 +573,9 @@ export function StudentCheckout({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-4 sm:p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Link
             href="/student/menu"
@@ -594,7 +588,7 @@ export function StudentCheckout({
             Cart &amp; Checkout
           </h1>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-            First-Come-First-Served Queue · Atomic 15-minute hold · Signed QR token
+            Review your items, confirm payment, and get your pickup QR pass.
           </p>
         </div>
 
@@ -606,14 +600,8 @@ export function StudentCheckout({
             </Badge>
           </Link>
           <Badge variant={isQueueBusy ? 'danger' : 'info'}>
-            {isQueueBusy ? 'Kitchen Busy' : 'Accepting Orders'}
+            {isQueueBusy ? 'Kitchen Busy' : 'Kitchen Open'}
           </Badge>
-          {checkoutIdempotencyKey && (
-            <Badge variant="neutral" className="font-mono text-[11px]">
-              <KeyRound className="h-3 w-3" />
-              <span>{checkoutIdempotencyKey.slice(0, 16)}</span>
-            </Badge>
-          )}
         </div>
       </div>
 
@@ -624,11 +612,9 @@ export function StudentCheckout({
         >
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
-            <p className="font-heading font-bold">
-              New Student Orders Temporarily Paused
-            </p>
+            <p className="font-heading font-bold">Ordering Temporarily Paused</p>
             <p className="text-xs opacity-90">
-              Canteen Admin has temporarily paused incoming checkouts. Active tokens are unaffected.
+              Canteen ordering is currently paused. Existing active orders are unaffected.
             </p>
           </div>
         </div>
@@ -641,13 +627,10 @@ export function StudentCheckout({
         >
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
-            <p className="font-heading font-bold">
-              Kitchen Marked Busy by Staff
-            </p>
+            <p className="font-heading font-bold">Kitchen Currently Busy</p>
             <p className="text-xs opacity-90">
-              {resolvedQueue.busyReason
-                ? resolvedQueue.busyReason
-                : 'New orders are paused manually by Kitchen Staff while the current batch clears.'}
+              {resolvedQueue.busyReason ||
+                'New checkouts are briefly paused while staff clear current orders.'}
             </p>
           </div>
         </div>
@@ -660,43 +643,34 @@ export function StudentCheckout({
         >
           <Clock className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Kitchen Delay Active (+{resolvedQueue.kitchenDelayMinutes} min):{' '}
-            {resolvedQueue.delayNote || 'High kitchen load right now.'} Delay minutes are automatically included in your live ETA below.
-          </span>
-        </div>
-      )}
-
-      {!isQueueBusy && isAtOrOverLimit && (
-        <div className="flex items-start gap-3 rounded-2xl border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-4 py-3 text-xs text-[#B45309] dark:text-[#FBBF24]">
-          <Info className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            High queue volume ({resolvedQueue.activeOrderCount} active orders). Ordering remains open — check the live ETA range below before confirming.
+            Kitchen delay (+{resolvedQueue.kitchenDelayMinutes} min):{' '}
+            {resolvedQueue.delayNote || 'High kitchen demand right now.'} Included in your ready time below.
           </span>
         </div>
       )}
 
       {/* Active 15-Minute Hold Banner */}
       {activeHold && (
-        <Card className="border-[#2F9E44] bg-[#2F9E44]/5 p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <Card className="border-[#2F9E44] bg-[#2F9E44]/5 p-4 sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#2F9E44] text-white">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2F9E44] text-white">
                 <Lock className="h-5 w-5" />
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-heading text-base font-bold text-[var(--mealo-charcoal)]">
-                    15-Minute Payment Hold Active
+                    Order Spot Reserved
                   </p>
                   <Badge variant="success" className="font-mono tabular-nums">
                     <Timer className="h-3.5 w-3.5" />
-                    <span>{formatCountdown(holdRemainingMs)} remaining</span>
+                    <span>{formatCountdown(holdRemainingMs)}</span>
                   </Badge>
                 </div>
-                <p className="mt-1 text-sm text-[var(--mealo-muted)]">
+                <p className="mt-1 text-xs sm:text-sm text-[var(--mealo-muted)]">
                   {effectiveMode === 'ADVANCE' && effectiveNeededByMs
-                    ? `Advance hold locked for Needed by ${formatDateTimeShort(effectiveNeededByMs)} (pending Staff/Admin approval).`
-                    : 'Your instant queue order hold is locked for 15 minutes.'}
+                    ? `Scheduled for ${formatDateTimeShort(effectiveNeededByMs)}.`
+                    : 'Your items are held for 15 minutes while you complete payment.'}
                 </p>
               </div>
             </div>
@@ -707,11 +681,12 @@ export function StudentCheckout({
               size="sm"
               disabled={releasingHold || confirmingOrder}
               onClick={handleReleaseHold}
+              className="self-start sm:self-auto"
             >
               {releasingHold ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <span>Release Hold</span>
+                <span>Edit Cart</span>
               )}
             </Button>
           </div>
@@ -719,133 +694,48 @@ export function StudentCheckout({
       )}
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left column: Instant FCFS Queue ETA OR Advance Needed-by Approval */}
-        <div className="space-y-6 lg:col-span-7">
+        {/* Left column: Timing & Cancellation Summary */}
+        <div className="space-y-5 lg:col-span-6">
           {effectiveMode === 'INSTANT' ? (
             <Card className="p-5 space-y-4">
               <CardHeader className="p-0">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Flame className="h-5 w-5 text-[#FF8A3D]" />
-                    <CardTitle className="text-lg">
-                      1. Live Instant Queue &amp; Batch ETA
-                    </CardTitle>
-                  </div>
-                  <Badge variant="success">FCFS Queue Synced</Badge>
+                  <CardTitle className="text-lg">Pickup Estimate</CardTitle>
+                  <LiveEtaBadge
+                    label={
+                      queueEta.kind === 'INSTANT'
+                        ? queueEta.rangeText
+                        : `${queueEta.rangeText} · by ${queueEta.expectedClockText}`
+                    }
+                  />
                 </div>
               </CardHeader>
               <CardContent className="p-0 space-y-4">
-                <div className="rounded-2xl border border-[#2F9E44]/30 bg-[#DCFCE7]/35 p-4 dark:bg-[#22C55E]/10">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[#15803D] dark:text-[#86EFAC]">
-                      Estimated Ready Time (Queue Wait + Own Prep{queueEta.delayMinutes > 0 ? ' + Delay' : ''})
-                    </p>
-                    <LiveEtaBadge
-                      label={
-                        queueEta.kind === 'INSTANT'
-                          ? queueEta.rangeText
-                          : `${queueEta.rangeText} · by ${queueEta.expectedClockText}`
-                      }
-                    />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-baseline gap-3">
+                <div className="rounded-2xl border border-[#2F9E44]/25 bg-[#DCFCE7]/35 p-4 dark:bg-[#22C55E]/10">
+                  <p className="text-xs font-semibold text-[#15803D] dark:text-[#86EFAC]">
+                    Estimated Ready Time
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
                     <span className="font-heading text-3xl font-bold text-[var(--mealo-charcoal)] tabular-nums">
                       {queueEta.kind === 'INSTANT'
                         ? queueEta.rangeText
                         : `${queueEta.minMinutes}–${queueEta.maxMinutes} mins`}
                     </span>
                     <span className="text-sm font-medium text-[#15803D] dark:text-[#86EFAC] tabular-nums">
-                      by {formatExpectedClockTime(queueEta.expectedClockMs)} (window{' '}
+                      by {formatExpectedClockTime(queueEta.expectedClockMs)} (
                       {formatClockTime(nowMs + queueEta.minMinutes * 60_000)} –{' '}
                       {formatClockTime(nowMs + queueEta.maxMinutes * 60_000)})
                     </span>
                   </div>
-                  {queueEta.longestItemName && queueEta.itemBreakdowns.length > 1 && (
-                    <p className="mt-1 text-xs text-[var(--mealo-muted)]">
-                      Based on longest dish in cart: <strong>{queueEta.longestItemName}</strong>
-                    </p>
-                  )}
-                  <div
-                    className={`mt-3 grid gap-2 text-xs text-[var(--mealo-muted)] ${
-                      queueEta.delayMinutes > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
-                    }`}
-                  >
-                    <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
-                      <span className="block text-[11px] uppercase">
-                        Queue Batch Wait
-                      </span>
-                      <strong className="text-sm text-[var(--mealo-charcoal)] tabular-nums">
-                        +{queueEta.queueWaitMinutes} min
-                      </strong>
-                    </div>
-                    <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
-                      <span className="block text-[11px] uppercase">
-                        Own Prep + Buffer
-                      </span>
-                      <strong className="text-sm text-[var(--mealo-charcoal)] tabular-nums">
-                        +{queueEta.ownPrepMinutes} min
-                      </strong>
-                    </div>
-                    {queueEta.delayMinutes > 0 && (
-                      <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
-                        <span className="block text-[11px] uppercase text-[#B45309] dark:text-[#FBBF24]">
-                          Kitchen Delay
-                        </span>
-                        <strong className="text-sm text-[#B45309] dark:text-[#FBBF24] tabular-nums">
-                          +{queueEta.delayMinutes} min
-                        </strong>
-                      </div>
-                    )}
-                    <div className="rounded-xl bg-[var(--mealo-surface)] p-2.5">
-                      <span className="block text-[11px] uppercase">
-                        Active Kitchen Queue
-                      </span>
-                      <strong className="text-sm text-[var(--mealo-charcoal)] tabular-nums">
-                        {resolvedQueue.activeOrderCount} orders
-                      </strong>
-                    </div>
-                  </div>
-                  <p className="mt-3 text-[11px] text-[var(--mealo-muted)]">
-                    ETA is only an estimate; only kitchen staff can mark an order Ready.
+                  <p className="mt-2 text-xs text-[var(--mealo-muted)]">
+                    You will get a notification and QR pass as soon as your meal is ready at the counter.
                   </p>
                 </div>
 
-                {/* Per-item pending batch wait breakdown */}
-                {queueEta.itemBreakdowns.length > 0 && (
-                  <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4 space-y-2.5">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
-                      Per-Item Batch Queue Breakdown
-                    </p>
-                    <div className="divide-y divide-[var(--mealo-border)]">
-                      {queueEta.itemBreakdowns.map((row) => (
-                        <div
-                          key={row.itemId}
-                          className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                        >
-                          <div>
-                            <p className="font-semibold text-[var(--mealo-charcoal)]">
-                              {row.qty}× {row.name}
-                            </p>
-                            <p className="text-[11px] text-[var(--mealo-muted)] tabular-nums">
-                              {row.pendingQty > 0
-                                ? `${row.pendingQty} ahead (${row.pendingBatches} batch × ${row.batchTimeMinutes}m)`
-                                : 'No pending queue ahead'}{' '}
-                              · Own prep {row.ownPrepMinutes}m
-                            </p>
-                          </div>
-                          <span className="font-heading font-bold text-[#2F9E44] tabular-nums">
-                            ~{row.totalMinutes} min
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-start gap-2.5 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3 text-xs text-[var(--mealo-muted)]">
+                <div className="flex items-start gap-2.5 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3.5 text-xs text-[var(--mealo-muted)]">
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2F9E44]" />
                   <span>
-                    Instant orders enter the kitchen&apos;s first-come-first-served queue immediately. Free self-cancellation &amp; instant wallet refund remain open for 2 minutes until Staff taps Preparing.
+                    Need to change your mind? Free self-cancellation with instant wallet refund is open for 2 minutes (before cooking begins).
                   </span>
                 </div>
               </CardContent>
@@ -856,25 +746,23 @@ export function StudentCheckout({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <CalendarClock className="h-5 w-5 text-[#FF8A3D]" />
-                    <CardTitle className="text-lg">
-                      1. Advance Order · Needed-By Pickup Time
-                    </CardTitle>
+                    <CardTitle className="text-lg">Scheduled Pickup Time</CardTitle>
                   </div>
-                  <Badge variant="warning">Staff / Admin Approval Required</Badge>
+                  <Badge variant="warning">Kitchen Approval</Badge>
                 </div>
               </CardHeader>
               <CardContent className="p-0 space-y-4">
                 <div className="flex items-start gap-2.5 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3 text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    Your cart includes an Advance-Only dish (Type D, such as Veg Biryani or bulk meal). Select when you need this order ready. Kitchen Staff or Admin will review and approve it before cooking starts.
+                    Your cart contains a pre-order dish. Pick when you would like it ready—kitchen staff will confirm it before preparation starts.
                   </span>
                 </div>
 
                 <div className="space-y-2 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
                   <Label
                     htmlFor="advance-needed-by"
-                    className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]"
+                    className="text-xs font-semibold text-[var(--mealo-muted)]"
                   >
                     Needed By Date &amp; Time
                   </Label>
@@ -890,11 +778,11 @@ export function StudentCheckout({
                   />
                   {!neededByValid && (
                     <p className="text-xs font-medium text-[#EF4444]">
-                      Pick a date/time at least 5 minutes from now (within 7 days).
+                      Pick a date and time at least 5 minutes from now.
                     </p>
                   )}
                   <p className="text-xs text-[var(--mealo-muted)]">
-                    You may self-cancel free anytime while awaiting approval or before Staff taps Preparing. If rejected by Staff/Admin, any paid amount refunds instantly to Campus Wallet.
+                    Free cancellation is available before preparation starts. Any declined pre-order refunds immediately to your wallet.
                   </p>
                 </div>
               </CardContent>
@@ -902,8 +790,8 @@ export function StudentCheckout({
           )}
         </div>
 
-        {/* Right column: Cart Items + Hold/Confirm */}
-        <div className="space-y-6 lg:col-span-5">
+        {/* Right column: Order Summary + Payment */}
+        <div className="space-y-5 lg:col-span-6">
           <Card className="p-5">
             <CardHeader className="p-0 pb-4">
               <div className="flex items-center justify-between">
@@ -922,7 +810,7 @@ export function StudentCheckout({
             <CardContent className="p-0 space-y-4">
               {unavailableInCart.length > 0 && (
                 <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 text-xs font-medium text-[#B91C1C] dark:text-[#F87171]">
-                  Some items in your cart were marked unavailable by Kitchen Staff. Remove them to proceed.
+                  Some items in your cart are currently sold out. Remove them to continue.
                 </div>
               )}
 
@@ -960,7 +848,7 @@ export function StudentCheckout({
                           : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)]'
                       }`}
                     >
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 space-y-0.5">
                         <p className="truncate text-sm font-semibold">
                           {locale === 'hi' ? entry.nameHi : entry.name}
                         </p>
@@ -970,11 +858,9 @@ export function StudentCheckout({
                             ₹{unitPrice * entry.qty}
                           </strong>
                         </p>
-                        <LiveEtaBadge
-                          size="xs"
-                          unavailable={itemEta.kind === 'UNAVAILABLE'}
-                          label={itemEta.rangeText}
-                        />
+                        <p className="text-[11px] text-[var(--mealo-muted)]">
+                          {itemEta.rangeText}
+                        </p>
                       </div>
 
                       {!activeHold ? (
@@ -1019,46 +905,16 @@ export function StudentCheckout({
               </div>
 
               <div className="space-y-3 border-t border-[var(--mealo-border)] pt-3 text-sm">
-                <div className="flex items-center justify-between text-[var(--mealo-muted)]">
-                  <span>Order Mode</span>
-                  <strong className="text-[var(--mealo-charcoal)] tabular-nums">
+                <div className="flex items-center justify-between gap-2 text-[var(--mealo-muted)]">
+                  <span>Order Type</span>
+                  <strong className="text-[var(--mealo-charcoal)] text-right tabular-nums">
                     {effectiveMode === 'ADVANCE'
                       ? effectiveNeededByMs
-                        ? `Advance (${formatDateTimeShort(effectiveNeededByMs)})`
-                        : 'Advance (Approval Required)'
-                      : 'Instant Queue (FCFS)'}
+                        ? `Scheduled (${formatDateTimeShort(effectiveNeededByMs)})`
+                        : 'Scheduled Pre-Order'
+                      : 'Quick Counter Order'}
                   </strong>
                 </div>
-
-                {/* Location (4): Checkout page right before payment with ETA range & expected clock time */}
-                {effectiveMode === 'INSTANT' && (
-                  <div className="rounded-xl border border-[#2F9E44]/30 bg-[#DCFCE7]/40 p-3 space-y-1.5 dark:bg-[#22C55E]/10">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#15803D] dark:text-[#86EFAC]">
-                        Estimated Ready Before Payment
-                      </span>
-                      <LiveEtaBadge
-                        size="sm"
-                        label={
-                          queueEta.kind === 'INSTANT'
-                            ? `${queueEta.rangeText} · by ${queueEta.expectedClockText}`
-                            : `${queueEta.rangeText} · by ${queueEta.expectedClockText}`
-                        }
-                      />
-                    </div>
-                    {(isQueueBusy || queueEta.delayMinutes > 0) && (
-                      <p className="text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
-                        {isQueueBusy ? 'Kitchen is marked Busy. ' : ''}
-                        {queueEta.delayMinutes > 0
-                          ? `Includes +${queueEta.delayMinutes} min kitchen delay.`
-                          : ''}
-                      </p>
-                    )}
-                    <p className="text-[11px] text-[var(--mealo-muted)]">
-                      ETA is only an estimate; only staff can mark an order Ready.
-                    </p>
-                  </div>
-                )}
 
                 <div className="flex items-center justify-between">
                   <span className="font-medium text-[var(--mealo-muted)]">
@@ -1071,7 +927,7 @@ export function StudentCheckout({
               </div>
 
               {!activeHold ? (
-                <div className="space-y-3 pt-1">
+                <div className="space-y-2.5 pt-1">
                   <Button
                     type="button"
                     size="lg"
@@ -1092,21 +948,19 @@ export function StudentCheckout({
                     )}
                     <span>
                       {reservingHold
-                        ? 'Locking 15-Min Hold...'
-                        : `Reserve & Hold for 15 Min · ₹${liveSubtotal}`}
+                        ? 'Reserving Order...'
+                        : `Continue to Payment · ₹${liveSubtotal}`}
                     </span>
                   </Button>
-                  <p className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--mealo-muted)]">
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#2F9E44]" />
-                    <span>
-                      Atomic Firestore transaction with duplicate-order idempotency guard.
-                    </span>
+                  <p className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--mealo-muted)] text-center">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#2F9E44]" />
+                    <span>Your items stay reserved for 15 minutes while you pay.</span>
                   </p>
                 </div>
               ) : (
                 <div className="space-y-4 border-t border-[var(--mealo-border)] pt-4">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
+                    <p className="text-xs font-semibold text-[var(--mealo-muted)]">
                       Select Payment Method
                     </p>
                     <button
@@ -1123,19 +977,19 @@ export function StudentCheckout({
                       {
                         id: 'CAMPUS_WALLET' as PaymentMethod,
                         label: `Campus Wallet (₹${walletBalance})`,
-                        sub: 'Instant verified debit & instant cancellation refund',
+                        sub: 'Fast checkout with instant refunds',
                         icon: Wallet,
                       },
                       {
                         id: 'RAZORPAY_TEST' as PaymentMethod,
-                        label: 'Razorpay Test Mode (UPI / Card)',
-                        sub: 'Server-verified test payment with instant wallet refund',
+                        label: 'UPI / Card (Razorpay)',
+                        sub: 'Pay online with instant wallet refund if cancelled',
                         icon: CreditCard,
                       },
                       {
                         id: 'COUNTER_HOLD' as PaymentMethod,
-                        label: 'Pay at Counter (Hold Confirmed)',
-                        sub: 'Reserve queue token & pay cash/UPI at pickup desk',
+                        label: 'Pay at Counter',
+                        sub: 'Reserve your order and pay at pickup desk',
                         icon: Clock,
                       },
                     ].map((opt) => {
@@ -1146,15 +1000,15 @@ export function StudentCheckout({
                           key={opt.id}
                           type="button"
                           onClick={() => setPaymentMethod(opt.id)}
-                          className={`flex items-center justify-between rounded-xl border p-3 text-left transition-colors ${
+                          className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-left transition-colors ${
                             selected
                               ? 'border-[#2F9E44] bg-[#2F9E44]/10'
                               : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] hover:bg-[#2F9E44]/5'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5">
-                            <Icon className="h-4 w-4 text-[#2F9E44]" />
-                            <div>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Icon className="h-4 w-4 shrink-0 text-[#2F9E44]" />
+                            <div className="min-w-0">
                               <p className="text-sm font-semibold">{opt.label}</p>
                               <p className="text-[11px] text-[var(--mealo-muted)]">
                                 {opt.sub}
@@ -1162,7 +1016,7 @@ export function StudentCheckout({
                             </div>
                           </div>
                           {selected && (
-                            <CheckCircle2 className="h-4 w-4 text-[#2F9E44]" />
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2F9E44]" />
                           )}
                         </button>
                       );
@@ -1180,7 +1034,7 @@ export function StudentCheckout({
                           size="sm"
                           onClick={handleQuickWalletRechargeOpen}
                         >
-                          Recharge via Razorpay Test
+                          Add Money to Wallet
                         </Button>
                         <Button
                           type="button"
@@ -1188,7 +1042,7 @@ export function StudentCheckout({
                           variant="outline"
                           onClick={() => setPaymentMethod('RAZORPAY_TEST')}
                         >
-                          Pay via Razorpay Directly
+                          Pay via UPI / Card
                         </Button>
                       </div>
                     </div>
@@ -1214,10 +1068,10 @@ export function StudentCheckout({
                     )}
                     <span>
                       {confirmingOrder
-                        ? 'Signing QR & Placing Order...'
+                        ? 'Placing Order...'
                         : paymentMethod === 'RAZORPAY_TEST'
-                          ? `Pay ₹${activeHold.totalAmount} via Razorpay Test`
-                          : `Confirm & Place Order · ₹${activeHold.totalAmount}`}
+                          ? `Pay ₹${activeHold.totalAmount}`
+                          : `Place Order · ₹${activeHold.totalAmount}`}
                     </span>
                   </Button>
                 </div>
@@ -1237,7 +1091,7 @@ export function StudentCheckout({
         description={
           rzpPurpose === 'WALLET_RECHARGE'
             ? `Add ₹${rzpAmountInr} to Mealo Campus Wallet`
-            : `Order Payment · ${effectiveMode}`
+            : 'Complete Mealo Canteen Order'
         }
         onVerified={handleRazorpayVerified}
       />

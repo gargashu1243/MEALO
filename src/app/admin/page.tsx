@@ -313,28 +313,28 @@ export default function AdminPortalPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            <div className="flex flex-col gap-4 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-6 mealo-card-shadow xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex flex-col gap-4 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-5 sm:p-6 mealo-card-shadow xl:flex-row xl:items-center xl:justify-between">
               <div>
                 <div className="flex items-center gap-2 text-sm font-semibold text-[#2F9E44]">
                   <Shield className="h-4 w-4" />
-                  <span>Admin Control Console</span>
+                  <span>Admin Console</span>
+                  <Badge variant="success">
+                    {formatAccountStatusLabel(profile.status)}
+                  </Badge>
                 </div>
                 <h1 className="mt-1 font-heading text-2xl font-bold sm:text-3xl">
                   Welcome, {profile.displayName}
                 </h1>
-                <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                  Signed in as {user?.email} · Pending approvals, staff/collector
-                  provisioning, live orders, finance &amp; waste reconciliation.
+                <p className="mt-1 text-xs sm:text-sm text-[var(--mealo-muted)]">
+                  {user?.email} · Manage staff approvals, menu, live orders, and reports.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <Badge variant="success">
-                  {formatAccountStatusLabel(profile.status)}
-                </Badge>
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
                   disabled={demoBusy !== null}
                   onClick={() => void handleSeedDemo()}
                 >
@@ -343,11 +343,12 @@ export default function AdminPortalPage() {
                   ) : (
                     <Database className="h-4 w-4 text-[#2F9E44]" />
                   )}
-                  <span>Seed Demo Data</span>
+                  <span>Seed Demo</span>
                 </Button>
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
                   disabled={demoBusy !== null}
                   onClick={() => void handleClearDemo()}
                   className="border-[#EF4444]/40 text-[#B91C1C] hover:bg-[#EF4444]/10 dark:text-[#FCA5A5]"
@@ -357,23 +358,23 @@ export default function AdminPortalPage() {
                   ) : (
                     <Trash2 className="h-4 w-4" />
                   )}
-                  <span>Clear demo data</span>
+                  <span>Clear Demo</span>
                 </Button>
-                <Button type="button" variant="outline" onClick={handleExportPdf}>
+                <Button type="button" variant="outline" size="sm" onClick={handleExportPdf}>
                   <Download className="h-4 w-4 text-[#2F9E44]" />
                   <span>Export PDF</span>
                 </Button>
-                <Button type="button" variant="outline" onClick={handleExportExcel}>
+                <Button type="button" variant="outline" size="sm" onClick={handleExportExcel}>
                   <FileSpreadsheet className="h-4 w-4 text-[#2F9E44]" />
                   <span>Export Excel</span>
                 </Button>
-                <Button asChild variant="outline">
+                <Button asChild variant="outline" size="sm">
                   <Link href="/display">
                     <Monitor className="h-4 w-4" />
-                    <span>Counter Board</span>
+                    <span>Display Board</span>
                   </Link>
                 </Button>
-                <Button asChild variant="accent">
+                <Button asChild variant="accent" size="sm">
                   <Link href="/admin/menu">
                     <Utensils className="h-4 w-4" />
                     <span>Manage Menu</span>
@@ -382,6 +383,8 @@ export default function AdminPortalPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
+                  className="col-span-2 sm:col-span-1"
                   onClick={async () => {
                     await logout();
                     router.push('/login');
@@ -400,7 +403,7 @@ export default function AdminPortalPage() {
               >
                 <span className="font-semibold">
                   Emergency Ordering Pause is ACTIVE — New student checkouts are
-                  currently blocked.
+                  currently paused.
                 </span>
                 <Button
                   type="button"
@@ -415,7 +418,7 @@ export default function AdminPortalPage() {
 
             <nav
               aria-label="Admin sections"
-              className="flex flex-wrap gap-2"
+              className="flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap"
             >
               {ADMIN_TABS.map((tab) => {
                 const Icon = tab.icon;
@@ -429,6 +432,7 @@ export default function AdminPortalPage() {
                     size="sm"
                     variant={active ? 'default' : 'outline'}
                     onClick={() => setSection(tab.id)}
+                    className="shrink-0"
                   >
                     <Icon className="h-4 w-4" />
                     <span>{tab.label}</span>

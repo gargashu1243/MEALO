@@ -205,8 +205,7 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
-              Could not load all sustainability telemetry ({loadError}). Ensure
-              the latest Firestore security rules are published.
+              Could not load all eco insights ({loadError}).
             </span>
           </div>
           <Button
@@ -223,7 +222,7 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
       )}
 
       {/* KPI Metrics Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Card className="p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--mealo-muted)]">
@@ -292,10 +291,10 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
         <Card className="p-10 text-center">
           <Recycle className="mx-auto h-10 w-10 text-[#2F9E44]" />
           <h3 className="mt-3 font-heading text-lg font-bold">
-            No Sustainability Telemetry Logged Yet
+            No Sustainability Data Yet
           </h3>
           <p className="mx-auto mt-1 max-w-md text-sm text-[var(--mealo-muted)]">
-            Kitchen waste logs, Eco Collector RECEIVED collections, and completed orders populate these live Recharts analytics automatically.
+            Kitchen waste logs, verified eco collections, and completed orders populate these charts automatically.
           </p>
         </Card>
       ) : (
@@ -446,9 +445,11 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
                       >
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant="success">{req.status}</Badge>
+                            <Badge variant="success">Verified</Badge>
                             {req.destination && (
-                              <Badge variant="info">{req.destination}</Badge>
+                              <Badge variant="info">
+                                {req.destination.charAt(0) + req.destination.slice(1).toLowerCase()}
+                              </Badge>
                             )}
                             {req.weightMismatchFlag && (
                               <Badge variant="danger">

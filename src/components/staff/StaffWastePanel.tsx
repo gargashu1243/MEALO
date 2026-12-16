@@ -31,6 +31,14 @@ import type {
   WastePickupRequestDoc,
 } from '@/types/firestore';
 
+function formatEnumLabel(value: string): string {
+  return value
+    .toLowerCase()
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
 const WASTE_CATEGORIES: { value: WasteCategory; label: string }[] = [
   { value: 'PREP_WASTE', label: 'Prep Waste' },
   { value: 'PLATE_WASTE', label: 'Plate Waste' },
@@ -505,9 +513,9 @@ export function StaffWastePanel({
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="neutral">
-                        {entry.category.replace('_', ' ')}
+                        {formatEnumLabel(entry.category)}
                       </Badge>
-                      <Badge variant="info">{entry.mealPeriod}</Badge>
+                      <Badge variant="info">{formatEnumLabel(entry.mealPeriod)}</Badge>
                     </div>
                     <p className="text-sm font-semibold">
                       {entry.reason || 'Kitchen log'}
@@ -534,14 +542,14 @@ export function StaffWastePanel({
         <Card className="p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-heading text-lg font-bold">
-              Waste Pickup Requests ({pickupRequests.length})
+              Pickup Requests ({pickupRequests.length})
             </h3>
             <Badge variant="info">Live Dispatch</Badge>
           </div>
 
           {pickupRequests.length === 0 ? (
             <p className="rounded-xl border border-dashed border-[var(--mealo-border)] p-4 text-sm text-[var(--mealo-muted)]">
-              No waste pickup requests dispatched yet.
+              No pickup requests sent yet.
             </p>
           ) : (
             <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
@@ -555,9 +563,6 @@ export function StaffWastePanel({
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold">
-                          {req.id}
-                        </span>
                         <Badge
                           variant={
                             isDone
@@ -567,14 +572,16 @@ export function StaffWastePanel({
                                 : 'warning'
                           }
                         >
-                          {req.status}
+                          {formatEnumLabel(req.status)}
                         </Badge>
                         {req.destination && (
-                          <Badge variant="neutral">{req.destination}</Badge>
+                          <Badge variant="neutral">
+                            {formatEnumLabel(req.destination)}
+                          </Badge>
                         )}
                         {req.weightMismatchFlag && (
                           <Badge variant="danger">
-                            &gt;10% Mismatch ({req.weightVariancePercent ?? 0}%)
+                            &gt;10% Variance ({req.weightVariancePercent ?? 0}%)
                           </Badge>
                         )}
                       </div>
@@ -582,7 +589,7 @@ export function StaffWastePanel({
                         Est: {req.estimatedFoodWasteKg} kg ·{' '}
                         {req.estimatedWastewaterLitres} L
                         {isDone
-                          ? ` -> Actual: ${req.collectedFoodWasteKg ?? 0} kg · ${req.collectedWastewaterLitres ?? 0} L`
+                          ? ` → Actual: ${req.collectedFoodWasteKg ?? 0} kg · ${req.collectedWastewaterLitres ?? 0} L`
                           : ''}
                       </p>
                       <p className="text-xs text-[var(--mealo-muted)]">

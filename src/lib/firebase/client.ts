@@ -46,6 +46,7 @@ function getOrInitializeFirestore(): Firestore {
 export const db: Firestore = getOrInitializeFirestore();
 export const auth: Auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let connectionTested = false;
 

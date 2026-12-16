@@ -32,6 +32,7 @@ import {
 } from '@/lib/firebase/walletService';
 import type {
   PaymentDoc,
+  PaymentMethod,
   RefundDoc,
   WalletDoc,
   WalletTransactionDoc,
@@ -49,6 +50,38 @@ function formatDateTime(ts?: { toDate: () => Date }): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function formatPaymentPurpose(purpose: PaymentDoc['purpose']): string {
+  return purpose === 'WALLET_RECHARGE' ? 'Wallet Top-Up' : 'Meal Order';
+}
+
+function formatMethodLabel(method: PaymentMethod): string {
+  switch (method) {
+    case 'CAMPUS_WALLET':
+      return 'Campus Wallet';
+    case 'RAZORPAY_TEST':
+      return 'UPI / Card';
+    case 'COUNTER_HOLD':
+      return 'Pay at Counter';
+    default:
+      return method;
+  }
+}
+
+function formatPaymentStatusLabel(status: PaymentDoc['status']): string {
+  switch (status) {
+    case 'PAID':
+      return 'Paid';
+    case 'PENDING_COUNTER':
+      return 'Pay at Counter';
+    case 'REFUNDED':
+      return 'Refunded';
+    case 'CANCELLED':
+      return 'Cancelled';
+    default:
+      return status;
+  }
 }
 
 export function StudentWalletPanel({
@@ -106,51 +139,51 @@ export function StudentWalletPanel({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-4 sm:p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Link
-            href="/student"
+            href="/student/menu"
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44] hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Student Portal</span>
+            <span>Back to Menu</span>
           </Link>
           <h1 className="mt-1 font-heading text-2xl font-bold sm:text-3xl">
-            Campus Wallet, Payments &amp; Refunds
+            Campus Wallet &amp; Refunds
           </h1>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-            Recharge with Razorpay Test Mode, pay seamlessly at checkout, and receive instant cancellation refunds.
+            Top up your balance for fast one-tap checkout and instant cancellation refunds.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline">
-            <Link href="/student/orders">Track Orders</Link>
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <Button asChild variant="outline" size="sm" className="min-h-[40px]">
+            <Link href="/student/orders">My Orders</Link>
           </Button>
-          <Button asChild variant="accent">
-            <Link href="/student/cart">Go to Checkout</Link>
+          <Button asChild variant="accent" size="sm" className="min-h-[40px]">
+            <Link href="/student/cart">Checkout</Link>
           </Button>
         </div>
       </div>
 
       {/* Wallet KPI + Recharge Card */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Card className="p-6 lg:col-span-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2F9E44]">
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Card className="p-5 sm:p-6 lg:col-span-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#2F9E44]">
               <Wallet className="h-4 w-4" />
               <span>Available Balance</span>
             </span>
-            <Badge variant="success">Instant Refund Enabled</Badge>
+            <Badge variant="success">Instant Refunds</Badge>
           </div>
           <p className="font-heading text-4xl font-bold tabular-nums text-[var(--mealo-charcoal)]">
             ₹{wallet?.balance ?? 0}
           </p>
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--mealo-border)] text-xs tabular-nums">
+          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[var(--mealo-border)] text-xs tabular-nums">
             <div>
-              <span className="block text-[var(--mealo-muted)]">Recharged</span>
+              <span className="block text-[var(--mealo-muted)]">Added</span>
               <strong className="text-sm">₹{wallet?.totalRecharged ?? 0}</strong>
             </div>
             <div>
@@ -166,15 +199,15 @@ export function StudentWalletPanel({
           </div>
         </Card>
 
-        <Card className="p-6 lg:col-span-7 space-y-4">
+        <Card className="p-5 sm:p-6 lg:col-span-7 space-y-4">
           <CardHeader className="p-0">
             <CardTitle className="flex items-center gap-2 text-lg">
               <PlusCircle className="h-5 w-5 text-[#FF8A3D]" />
-              <span>Recharge via Razorpay Test Mode</span>
+              <span>Add Money to Wallet</span>
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0 space-y-4">
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               {QUICK_AMOUNTS.map((amt) => (
                 <Button
                   key={amt}
@@ -206,9 +239,9 @@ export function StudentWalletPanel({
                   onChange={(e) => setCustomAmount(e.target.value)}
                 />
               </div>
-              <Button type="submit" variant="accent" size="lg">
+              <Button type="submit" variant="accent" size="lg" className="w-full sm:w-auto">
                 <CreditCard className="h-4 w-4" />
-                <span>Add ₹{customAmount || 0} via Razorpay Test</span>
+                <span>Add ₹{customAmount || 0}</span>
               </Button>
             </form>
           </CardContent>
@@ -216,18 +249,18 @@ export function StudentWalletPanel({
       </div>
 
       {/* Ledger Tabs */}
-      <Card className="p-5 space-y-4">
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--mealo-border)] pb-3">
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div className="flex items-center gap-2 overflow-x-auto border-b border-[var(--mealo-border)] pb-3">
           {(
             [
               {
                 key: 'wallet' as LedgerTab,
-                label: `Wallet Transactions (${txs.length})`,
+                label: `Transactions (${txs.length})`,
                 icon: Wallet,
               },
               {
                 key: 'payments' as LedgerTab,
-                label: `Payments List (${payments.length})`,
+                label: `Payments (${payments.length})`,
                 icon: Receipt,
               },
               {
@@ -246,6 +279,7 @@ export function StudentWalletPanel({
                 size="sm"
                 variant={active ? 'default' : 'outline'}
                 onClick={() => setActiveTab(tab.key)}
+                className="shrink-0"
               >
                 <Icon className="h-4 w-4" />
                 <span>{tab.label}</span>
@@ -258,7 +292,7 @@ export function StudentWalletPanel({
           <div className="space-y-2">
             {txs.length === 0 ? (
               <p className="py-6 text-center text-sm text-[var(--mealo-muted)]">
-                No wallet activity yet. Recharge using Razorpay Test above to start.
+                No wallet activity yet. Add money above to get started.
               </p>
             ) : (
               txs.map((tx) => {
@@ -266,11 +300,11 @@ export function StudentWalletPanel({
                 return (
                   <div
                     key={tx.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3.5"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3.5"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       <div
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                           isCredit
                             ? 'bg-[#2F9E44]/15 text-[#2F9E44]'
                             : 'bg-[#FF8A3D]/15 text-[#FF8A3D]'
@@ -282,15 +316,14 @@ export function StudentWalletPanel({
                           <ArrowUpRight className="h-4 w-4" />
                         )}
                       </div>
-                      <div>
-                        <p className="text-sm font-semibold">{tx.description}</p>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold truncate">{tx.description}</p>
                         <p className="text-xs text-[var(--mealo-muted)]">
-                          {formatDateTime(tx.createdAt)} ·{' '}
-                          <span className="font-mono">{tx.referenceId}</span>
+                          {formatDateTime(tx.createdAt)}
                         </p>
                       </div>
                     </div>
-                    <div className="text-right tabular-nums">
+                    <div className="text-right tabular-nums shrink-0">
                       <p
                         className={`font-heading text-base font-bold ${
                           isCredit ? 'text-[#2F9E44]' : 'text-[#FF8A3D]'
@@ -321,12 +354,12 @@ export function StudentWalletPanel({
                   key={pay.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3.5"
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="neutral">
-                        {pay.purpose.replace('_', ' ')}
+                        {formatPaymentPurpose(pay.purpose)}
                       </Badge>
-                      <Badge variant="info">{pay.method.replace('_', ' ')}</Badge>
+                      <Badge variant="info">{formatMethodLabel(pay.method)}</Badge>
                       <Badge
                         variant={
                           pay.status === 'PAID'
@@ -338,15 +371,12 @@ export function StudentWalletPanel({
                                 : 'danger'
                         }
                       >
-                        {pay.status}
+                        {formatPaymentStatusLabel(pay.status)}
                       </Badge>
                     </div>
-                    <p className="mt-1 text-xs text-[var(--mealo-muted)]">
+                    <p className="text-xs text-[var(--mealo-muted)]">
                       {formatDateTime(pay.createdAt)}
                       {pay.tokenNumber ? ` · Token ${pay.tokenNumber}` : ''}
-                      {pay.gatewayPaymentId
-                        ? ` · ${pay.gatewayPaymentId}`
-                        : ''}
                     </p>
                   </div>
                   <p className="font-heading text-lg font-bold tabular-nums">
@@ -362,7 +392,7 @@ export function StudentWalletPanel({
           <div className="space-y-2">
             {refunds.length === 0 ? (
               <p className="py-6 text-center text-sm text-[var(--mealo-muted)]">
-                No refunds yet. Cancelled paid orders refund straight to your Campus Wallet.
+                No refunds yet. Cancelled paid orders refund straight to your wallet.
               </p>
             ) : (
               refunds.map((ref) => (
@@ -370,19 +400,18 @@ export function StudentWalletPanel({
                   key={ref.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3.5"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="success">REFUNDED TO WALLET</Badge>
+                      <Badge variant="success">Refunded to Wallet</Badge>
                       <span className="font-mono text-sm font-bold text-[#2F9E44]">
                         {ref.tokenNumber}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-[var(--mealo-charcoal)]">
-                      Reason: {ref.reason}
+                      {ref.reason}
                     </p>
                     <p className="text-[11px] text-[var(--mealo-muted)]">
-                      {formatDateTime(ref.createdAt)} · Orig Method:{' '}
-                      {ref.originalMethod.replace('_', ' ')}
+                      {formatDateTime(ref.createdAt)} · {formatMethodLabel(ref.originalMethod)}
                     </p>
                   </div>
                   <p className="font-heading text-lg font-bold text-[#2F9E44] tabular-nums">

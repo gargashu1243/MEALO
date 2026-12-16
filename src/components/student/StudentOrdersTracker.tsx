@@ -9,13 +9,11 @@ import {
   Check,
   ChefHat,
   Clock,
-  Flame,
   Loader2,
   PackageCheck,
   QrCode,
   Receipt,
   ShieldAlert,
-  Sparkles,
   Star,
   Timer,
   Utensils,
@@ -58,6 +56,7 @@ import type {
   CancellationRequestDoc,
   OrderDoc,
   OrderStatus,
+  PaymentMethod,
   RatingDoc,
 } from '@/types/firestore';
 
@@ -66,11 +65,11 @@ const TRACKING_STEPS: Array<{
   label: string;
   sub: string;
 }> = [
-  { status: 'PLACED', label: 'PLACED', sub: 'Token & QR issued' },
-  { status: 'ACCEPTED', label: 'ACCEPTED', sub: 'Kitchen acknowledged' },
-  { status: 'PREPARING', label: 'PREPARING', sub: 'Cooking batch active' },
-  { status: 'READY', label: 'READY', sub: 'Pick up at counter' },
-  { status: 'PICKED_UP', label: 'PICKED_UP', sub: 'Meal collected' },
+  { status: 'PLACED', label: 'Placed', sub: 'Token issued' },
+  { status: 'ACCEPTED', label: 'Accepted', sub: 'In kitchen queue' },
+  { status: 'PREPARING', label: 'Preparing', sub: 'Cooking fresh' },
+  { status: 'READY', label: 'Ready', sub: 'Pick up at counter' },
+  { status: 'PICKED_UP', label: 'Picked Up', sub: 'Meal collected' },
 ];
 
 const QUICK_CANCEL_REASONS = [
@@ -82,6 +81,40 @@ const QUICK_CANCEL_REASONS = [
 
 function getStepIndex(status: OrderStatus): number {
   return TRACKING_STEPS.findIndex((s) => s.status === status);
+}
+
+function formatStatusLabel(status: OrderStatus): string {
+  switch (status) {
+    case 'PLACED':
+      return 'Placed';
+    case 'ACCEPTED':
+      return 'Accepted';
+    case 'PREPARING':
+      return 'Preparing';
+    case 'READY':
+      return 'Ready for Pickup';
+    case 'PICKED_UP':
+      return 'Picked Up';
+    case 'CANCELLED':
+      return 'Cancelled';
+    case 'EXPIRED':
+      return 'Expired';
+    default:
+      return status;
+  }
+}
+
+function formatPaymentMethodLabel(method?: PaymentMethod): string {
+  switch (method) {
+    case 'CAMPUS_WALLET':
+      return 'Wallet';
+    case 'RAZORPAY_TEST':
+      return 'Online (UPI/Card)';
+    case 'COUNTER_HOLD':
+      return 'Pay at Counter';
+    default:
+      return '';
+  }
 }
 
 function getStatusBadgeVariant(
@@ -205,7 +238,6 @@ export function StudentOrdersTracker({
     };
   }, [uid]);
 
-  // Auto-expire READY orders 20 minutes after READY (+2s clock-skew margin)
   useEffect(() => {
     for (const ord of orders) {
       if (ord.status !== 'READY') continue;
@@ -224,7 +256,7 @@ export function StudentOrdersTracker({
           .then((expired) => {
             if (expired) {
               toast.warning(
-                `Order ${ord.tokenNumber} expired (20-minute READY pickup window elapsed).`
+                `Order ${ord.tokenNumber} expired (20-minute pickup window elapsed).`
               );
             } else {
               autoExpiredAttemptedRef.current.delete(ord.id);
@@ -237,7 +269,6 @@ export function StudentOrdersTracker({
     }
   }, [orders, nowMs, uid, studentName]);
 
-  // Emit 10-minute pickup reminder once per order when Advance Needed-by approaches
   useEffect(() => {
     for (const ord of orders) {
       const targetTs = ord.neededByTime;
@@ -303,9 +334,7 @@ export function StudentOrdersTracker({
 
   const activeOrderRequest = useMemo(() => {
     if (!activeOrder) return null;
-    return (
-      cancelRequests.find((r) => r.orderId === activeOrder.id) ?? null
-    );
+    return cancelRequests.find((r) => r.orderId === activeOrder.id) ?? null;
   }, [activeOrder, cancelRequests]);
 
   const activeOrderRating = useMemo(() => {
@@ -372,8 +401,8 @@ export function StudentOrdersTracker({
         toast.success(`Order ${cancelModalOrder.tokenNumber} cancelled.`, {
           description:
             res.refundedAmount > 0
-              ? `₹${res.refundedAmount} refunded instantly to your Campus Wallet.`
-              : 'Queue position released and counter hold cancelled.',
+              ? `₹${res.refundedAmount} refunded to your Campus Wallet.`
+              : 'Your order reservation has been cancelled.',
         });
       } else if (modalEval.requiresAdminApproval) {
         await studentRequestOrderCancellation({
@@ -382,9 +411,9 @@ export function StudentOrdersTracker({
           actorName: studentName,
           reason: trimmed,
         });
-        toast.info('Cancellation request submitted for Admin approval.', {
+        toast.info('Cancellation request submitted for review.', {
           description:
-            'Once approved, your order is cancelled and any paid amount refunds to Campus Wallet.',
+            'Once approved, your order will be cancelled and refunded to Campus Wallet.',
         });
       }
       setCancelModalOrder(null);
@@ -408,37 +437,38 @@ export function StudentOrdersTracker({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-4 sm:p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
         <div>
           <Link
-            href="/student"
+            href="/student/menu"
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44] hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Student Portal</span>
+            <span>Back to Menu</span>
           </Link>
           <h1 className="mt-1 font-heading text-2xl font-bold sm:text-3xl">
-            Live Order Tracking &amp; QR Token
+            Live Order Tracking
           </h1>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-            Real-time kitchen progress: PLACED &gt; ACCEPTED &gt; PREPARING &gt; READY &gt; PICKED_UP
+            Track your meal progress and show your QR pass at the counter.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline">
+
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <Button asChild variant="outline" size="sm" className="min-h-[40px]">
             <Link href="/student/wallet">
               <Wallet className="h-4 w-4 text-[#2F9E44]" />
-              <span>Wallet &amp; Refunds</span>
+              <span>Wallet</span>
             </Link>
           </Button>
-          <Button asChild variant="outline">
+          <Button asChild variant="outline" size="sm" className="min-h-[40px]">
             <Link href="/student/menu">
               <Utensils className="h-4 w-4" />
               <span>Order More</span>
             </Link>
           </Button>
-          <Button asChild variant="accent">
+          <Button asChild variant="accent" size="sm" className="col-span-2 sm:col-span-1 min-h-[40px]">
             <Link href="/student/cart">Cart &amp; Checkout</Link>
           </Button>
         </div>
@@ -453,36 +483,23 @@ export function StudentOrdersTracker({
             No orders placed yet
           </h2>
           <p className="mt-2 text-sm text-[var(--mealo-muted)]">
-            Place an Instant FCFS Queue or Advance &ldquo;Needed by&rdquo; order from the canteen menu to receive your live QR token.
+            Place an order from today&apos;s menu to track preparation live and unlock your QR pass.
           </p>
           <Button asChild className="mt-5">
-            <Link href="/student/menu">Browse Campus Menu</Link>
+            <Link href="/student/menu">Browse Menu</Link>
           </Button>
         </Card>
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Active Order Tracking Card */}
-          <div className="space-y-6 lg:col-span-8">
-            <Card className="p-6">
+          <div className="space-y-5 lg:col-span-8">
+            <Card className="p-5 sm:p-6">
               <CardHeader className="p-0 pb-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant={getStatusBadgeVariant(activeOrder.status)}>
-                        {activeOrder.status}
-                      </Badge>
-                      <Badge variant="neutral">
-                        {activeOrder.mode === 'ADVANCE' ? (
-                          <>
-                            <Clock className="h-3 w-3 text-[#2F9E44]" />
-                            <span>Advance Order</span>
-                          </>
-                        ) : (
-                          <>
-                            <Flame className="h-3 w-3 text-[#FF8A3D]" />
-                            <span>Instant FCFS</span>
-                          </>
-                        )}
+                        {formatStatusLabel(activeOrder.status)}
                       </Badge>
                       {activeOrder.mode === 'ADVANCE' && activeOrder.advanceApprovalStatus && (
                         <Badge
@@ -495,34 +512,35 @@ export function StudentOrdersTracker({
                           }
                         >
                           {activeOrder.advanceApprovalStatus === 'PENDING_APPROVAL'
-                            ? 'Awaiting Staff/Admin Approval'
+                            ? 'Awaiting Approval'
                             : activeOrder.advanceApprovalStatus === 'APPROVED'
-                              ? 'Advance Approved'
-                              : 'Advance Rejected'}
-                        </Badge>
-                      )}
-                      {activeOrder.paymentStatus && (
-                        <Badge variant="success">
-                          {activeOrder.paymentMethod
-                            ? `${activeOrder.paymentMethod.replace('_', ' ')} · `
-                            : ''}
-                          {activeOrder.paymentStatus === 'PAID'
-                            ? 'Paid'
-                            : '15m Hold Confirmed'}
+                              ? 'Approved'
+                              : 'Declined'}
                         </Badge>
                       )}
                       {activeOrder.refundStatus === 'REFUNDED' && (
                         <Badge variant="info">
-                          Refunded ₹{activeOrder.totalAmount} to Wallet
+                          Refunded ₹{activeOrder.totalAmount}
                         </Badge>
                       )}
                     </div>
-                    <CardTitle className="mt-2 font-mono text-2xl font-bold tracking-wide text-[#2F9E44]">
+
+                    <CardTitle className="mt-2.5 font-mono text-2xl font-bold tracking-wide text-[#2F9E44]">
                       Token #{activeOrder.tokenNumber}
                     </CardTitle>
-                    <p className="mt-0.5 text-xs text-[var(--mealo-muted)]">
-                      Placed {formatFullTs(activeOrder.createdAt)} · Order ID{' '}
-                      <span className="font-mono">{activeOrder.id}</span>
+
+                    <p className="mt-1 text-xs text-[var(--mealo-muted)]">
+                      {formatFullTs(activeOrder.createdAt)}
+                      {' · '}
+                      {activeOrder.mode === 'ADVANCE' ? 'Scheduled Pre-Order' : 'Quick Order'}
+                      {activeOrder.paymentMethod
+                        ? ` · ${formatPaymentMethodLabel(activeOrder.paymentMethod)}`
+                        : ''}
+                      {activeOrder.paymentStatus === 'PAID'
+                        ? ' (Paid)'
+                        : activeOrder.paymentStatus
+                          ? ' (Pay at Counter)'
+                          : ''}
                     </p>
                   </div>
 
@@ -537,7 +555,7 @@ export function StudentOrdersTracker({
                           setCancelReason('');
                           setCancelModalOrder(activeOrder);
                         }}
-                        className="border-[#EF4444]/40 text-[#B91C1C] hover:bg-[#EF4444]/10 dark:text-[#F87171]"
+                        className="self-start border-[#EF4444]/40 text-[#B91C1C] hover:bg-[#EF4444]/10 dark:text-[#F87171]"
                       >
                         {activeCancellationEval.canSelfCancel ? (
                           <XCircle className="h-4 w-4" />
@@ -554,28 +572,26 @@ export function StudentOrdersTracker({
                 </div>
               </CardHeader>
 
-              <CardContent className="p-0 space-y-6">
-                {/* 20-Minute READY Pickup Expiry Banner */}
+              <CardContent className="p-0 space-y-5">
                 {activeExpiryEval?.isReady && (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2F9E44]/40 bg-[#2F9E44]/10 p-4 text-sm">
                     <div className="flex items-center gap-2.5">
-                      <Timer className="h-5 w-5 text-[#2F9E44]" />
+                      <Timer className="h-5 w-5 shrink-0 text-[#2F9E44]" />
                       <div>
                         <p className="font-heading font-bold">
-                          Order is READY for Counter Pickup
+                          Ready for Counter Pickup
                         </p>
                         <p className="text-xs text-[var(--mealo-muted)]">
-                          Unclaimed orders automatically mark as EXPIRED 20 minutes after READY.
+                          Please collect within 20 minutes before the token expires.
                         </p>
                       </div>
                     </div>
                     <Badge variant="warning" className="font-mono tabular-nums">
-                      Expires in {formatDurationMs(activeExpiryEval.remainingMs)}
+                      {formatDurationMs(activeExpiryEval.remainingMs)} left
                     </Badge>
                   </div>
                 )}
 
-                {/* Pending / Reviewed Admin Cancellation Request Banner */}
                 {activeOrderRequest && (
                   <div
                     className={`flex items-start gap-3 rounded-2xl border p-4 text-xs ${
@@ -589,38 +605,42 @@ export function StudentOrdersTracker({
                     <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                     <div className="space-y-1">
                       <p className="font-heading text-sm font-bold">
-                        Admin Cancellation Request: {activeOrderRequest.status}
+                        Cancellation Request:{' '}
+                        {activeOrderRequest.status === 'PENDING'
+                          ? 'Pending Review'
+                          : activeOrderRequest.status === 'APPROVED'
+                            ? 'Approved'
+                            : 'Declined'}
                       </p>
                       <p>Reason: {activeOrderRequest.reason}</p>
                       {activeOrderRequest.adminNote && (
                         <p className="font-semibold">
-                          Admin Note: {activeOrderRequest.adminNote}
+                          Note: {activeOrderRequest.adminNote}
                         </p>
                       )}
                     </div>
                   </div>
                 )}
 
-                {/* Cancelled or Expired Alert vs 5-Step Progress Bar */}
                 {activeOrder.status === 'CANCELLED' ||
                 activeOrder.status === 'EXPIRED' ? (
                   <div className="flex items-start gap-3 rounded-2xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-4 text-sm">
                     <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#EF4444]" />
                     <div className="space-y-1">
                       <p className="font-heading font-bold text-[#B91C1C] dark:text-[#F87171]">
-                        Order {activeOrder.status} (Token preserved in records)
+                        Order {formatStatusLabel(activeOrder.status)}
                       </p>
                       <p className="text-xs text-[var(--mealo-muted)]">
                         {activeOrder.cancelReason ||
                           (activeOrder.status === 'EXPIRED'
-                            ? 'Order was not picked up within 20 minutes after READY.'
-                            : 'This order is no longer active in the kitchen queue.')}
+                            ? 'Order was not collected within the 20-minute pickup window.'
+                            : 'This order is no longer active.')}
                       </p>
                       {activeOrder.refundStatus === 'REFUNDED' && (
                         <p className="text-xs font-semibold text-[#2F9E44]">
-                          ₹{activeOrder.totalAmount} was refunded instantly to your Campus Wallet.{' '}
+                          ₹{activeOrder.totalAmount} was refunded to your Campus Wallet.{' '}
                           <Link href="/student/wallet" className="underline">
-                            View Wallet Ledger →
+                            View Wallet →
                           </Link>
                         </p>
                       )}
@@ -629,14 +649,13 @@ export function StudentOrdersTracker({
                 ) : (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs font-semibold text-[var(--mealo-muted)]">
-                      <span>Kitchen Fulfillment Progress</span>
+                      <span>Order Progress</span>
                       <span className="tabular-nums">
                         Step {Math.max(1, getStepIndex(activeOrder.status) + 1)}{' '}
                         of {TRACKING_STEPS.length}
                       </span>
                     </div>
 
-                    {/* Visual Progress Track */}
                     <div className="relative">
                       <div className="hidden sm:block absolute left-4 right-4 top-4 h-1 rounded-full bg-[var(--mealo-border)]">
                         <div
@@ -698,14 +717,14 @@ export function StudentOrdersTracker({
                   </div>
                 )}
 
-                {/* Timing & Kitchen Queue Info */}
+                {/* Timing & Order Info */}
                 <div className="grid gap-3 sm:grid-cols-2">
                   {activeOrder.mode === 'ADVANCE' ? (
                     <>
                       <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44]">
                           <Clock className="h-4 w-4" />
-                          <span>Needed By</span>
+                          <span>Scheduled Pickup</span>
                         </div>
                         <p className="mt-1 font-heading text-lg font-bold tabular-nums">
                           {formatFullTs(activeOrder.neededByTime)}
@@ -714,14 +733,14 @@ export function StudentOrdersTracker({
                       <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-[#FF8A3D]">
                           <ChefHat className="h-4 w-4" />
-                          <span>Approval Status</span>
+                          <span>Kitchen Status</span>
                         </div>
                         <p className="mt-1 font-heading text-lg font-bold">
                           {activeOrder.advanceApprovalStatus === 'APPROVED'
-                            ? 'Approved for Kitchen Queue'
+                            ? 'Approved'
                             : activeOrder.advanceApprovalStatus === 'REJECTED'
-                              ? 'Rejected'
-                              : 'Pending Staff / Admin Review'}
+                              ? 'Declined'
+                              : 'Pending Review'}
                         </p>
                         {activeOrder.advanceRejectionNote && (
                           <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#F87171]">
@@ -735,11 +754,11 @@ export function StudentOrdersTracker({
                       <div className="rounded-2xl border border-[#2F9E44]/25 bg-[#DCFCE7]/35 p-4 dark:bg-[#22C55E]/10 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-[#15803D] dark:text-[#86EFAC]">
-                            Saved Order ETA
+                            Estimated Ready Time
                           </span>
                           {(activeOrder.delayMinutes ?? 0) > 0 && (
                             <Badge variant="danger">
-                              +{activeOrder.delayMinutes}m Delayed by Staff
+                              +{activeOrder.delayMinutes}m delay
                             </Badge>
                           )}
                         </div>
@@ -748,7 +767,7 @@ export function StudentOrdersTracker({
                           label={
                             activeOrder.items.every((i) => i.prepType === 'A') &&
                             !(activeOrder.delayMinutes ?? 0)
-                              ? 'Instant'
+                              ? 'Ready Now'
                               : `${activeOrder.etaMinMinutes ?? 5}–${
                                   activeOrder.etaMaxMinutes ?? 10
                                 } min${
@@ -758,21 +777,19 @@ export function StudentOrdersTracker({
                                 }`
                           }
                         />
-                        <p className="text-[11px] text-[var(--mealo-muted)]">
-                          ETA is only an estimate; only kitchen staff can mark an order Ready.
-                        </p>
                       </div>
+
                       <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44]">
                           <PackageCheck className="h-4 w-4" />
-                          <span>Queue Mode</span>
+                          <span>Order Type</span>
                         </div>
                         <p className="mt-1 font-heading text-lg font-bold">
-                          Instant FCFS Batch Queue
+                          Quick Counter Order
                         </p>
                         {(activeOrder.delayMinutes ?? 0) > 0 && (
                           <p className="mt-1 text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
-                            Kitchen updated your pickup time by +{activeOrder.delayMinutes} minutes.
+                            Kitchen updated ready time by +{activeOrder.delayMinutes} min.
                           </p>
                         )}
                       </div>
@@ -780,12 +797,12 @@ export function StudentOrdersTracker({
                   )}
                 </div>
 
-                {/* Per-Item Cancellation Deadlines Policy Card */}
+                {/* Clean Cancellation Window Info */}
                 {activeCancellationEval && !activeCancellationEval.isTerminal && (
                   <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
-                        Cancellation Policy &amp; Per-Item Deadlines
+                      <span className="text-xs font-semibold text-[var(--mealo-muted)]">
+                        Cancellation Policy
                       </span>
                       <Badge
                         variant={
@@ -795,56 +812,25 @@ export function StudentOrdersTracker({
                         }
                       >
                         {activeCancellationEval.canSelfCancel
-                          ? `Self-Cancel Open until ${formatClockMs(
+                          ? `Free cancel until ${formatClockMs(
                               activeCancellationEval.effectiveDeadlineMs
                             )}`
-                          : 'Admin Approval Required'}
+                          : 'Requires Staff Review'}
                       </Badge>
                     </div>
                     <p className="text-xs text-[var(--mealo-muted)]">
-                      {activeCancellationEval.policySummary}
+                      {activeCancellationEval.canSelfCancel
+                        ? 'Cancel anytime before cooking begins for an instant wallet refund.'
+                        : 'Cooking has started. You can still submit a cancellation request if needed.'}
                     </p>
-                    <div className="divide-y divide-[var(--mealo-border)] rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] px-3">
-                      {activeCancellationEval.perItemDeadlines.map((d) => (
-                        <div
-                          key={d.itemId}
-                          className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                        >
-                          <span className="font-semibold">
-                            {d.qty}× {d.name}
-                          </span>
-                          <div className="flex items-center gap-2 tabular-nums">
-                            <span className="text-[var(--mealo-muted)]">
-                              {activeOrder.mode === 'INSTANT'
-                                ? '2-min grace (before Preparing)'
-                                : activeOrder.mode === 'ADVANCE'
-                                  ? 'Until Staff taps Preparing'
-                                  : `Start ${formatClockMs(
-                                      d.itemKitchenStartMs
-                                    )} − ${d.itemCancelBufferMinutes}m buffer`}
-                            </span>
-                            <Badge
-                              variant={d.isPastDeadline ? 'danger' : 'success'}
-                            >
-                              {activeOrder.mode === 'ADVANCE'
-                                ? activeOrder.status === 'PREPARING' ||
-                                  activeOrder.status === 'READY'
-                                  ? 'Preparing'
-                                  : 'Open'
-                                : formatClockMs(d.deadlineMs)}
-                            </Badge>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
                   </div>
                 )}
 
                 {/* Itemized Receipt */}
                 <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--mealo-muted)]">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mealo-muted)]">
                     <Receipt className="h-3.5 w-3.5" />
-                    <span>Order Items</span>
+                    <span>Order Summary</span>
                   </div>
                   <div className="divide-y divide-[var(--mealo-border)]">
                     {activeOrder.items.map((item) => (
@@ -869,19 +855,17 @@ export function StudentOrdersTracker({
                   </div>
                 </div>
 
-                {/* Student Meal Rating (Completed Orders) */}
+                {/* Meal Rating */}
                 {activeOrder.status === 'PICKED_UP' && (
                   <form
                     onSubmit={handleSaveRating}
                     className="rounded-2xl border border-[#2F9E44]/30 bg-[#2F9E44]/5 p-4 space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2F9E44]">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-[#2F9E44]">
                         <Star className="h-4 w-4 fill-[#FF8A3D] text-[#FF8A3D]" />
                         <span>
-                          {activeOrderRating
-                            ? 'Your Meal Rating (Saved)'
-                            : 'Rate Your Meal'}
+                          {activeOrderRating ? 'Your Rating' : 'Rate Your Meal'}
                         </span>
                       </div>
                       <div className="flex items-center gap-1">
@@ -933,17 +917,17 @@ export function StudentOrdersTracker({
             </Card>
           </div>
 
-          {/* Signed QR Code Card + History */}
-          <div className="space-y-6 lg:col-span-4">
+          {/* QR Code Pass + Recent Orders */}
+          <div className="space-y-5 lg:col-span-4">
             <Card className="p-6 text-center">
               <CardHeader className="p-0 pb-3">
-                <CardTitle className="text-lg">Signed Pickup QR Pass</CardTitle>
+                <CardTitle className="text-lg">Pickup QR Pass</CardTitle>
               </CardHeader>
               <CardContent className="p-0 flex flex-col items-center space-y-3">
                 <div className="rounded-2xl border border-[var(--mealo-border)] bg-white p-4 shadow-sm">
                   <QRCodeSVG
                     value={activeOrder.qrToken}
-                    size={176}
+                    size={172}
                     level="M"
                     includeMargin={false}
                   />
@@ -953,8 +937,7 @@ export function StudentOrdersTracker({
                     {activeOrder.tokenNumber}
                   </p>
                   <p className="mt-1 text-xs text-[var(--mealo-muted)]">
-                    Show this signed QR pass at the counter when status reaches{' '}
-                    <strong>READY</strong>.
+                    Show this QR pass at the counter when your order is ready.
                   </p>
                 </div>
               </CardContent>
@@ -972,22 +955,22 @@ export function StudentOrdersTracker({
                       key={ord.id}
                       type="button"
                       onClick={() => setSelectedOrderId(ord.id)}
-                      className={`flex w-full items-center justify-between rounded-xl border p-3 text-left transition-colors ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl border p-3 text-left transition-colors ${
                         selected
                           ? 'border-[#2F9E44] bg-[#2F9E44]/10'
                           : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] hover:bg-[#2F9E44]/5'
                       }`}
                     >
-                      <div>
-                        <p className="font-mono text-sm font-bold">
+                      <div className="min-w-0">
+                        <p className="font-mono text-sm font-bold truncate">
                           {ord.tokenNumber}
                         </p>
                         <p className="text-[11px] text-[var(--mealo-muted)]">
                           {ord.items.length} items · ₹{ord.totalAmount}
                         </p>
                       </div>
-                      <Badge variant={getStatusBadgeVariant(ord.status)}>
-                        {ord.status}
+                      <Badge variant={getStatusBadgeVariant(ord.status)} className="shrink-0">
+                        {formatStatusLabel(ord.status)}
                       </Badge>
                     </button>
                   );
@@ -998,7 +981,7 @@ export function StudentOrdersTracker({
         </div>
       )}
 
-      {/* Mandatory-Reason Cancellation / Admin Request Modal */}
+      {/* Cancellation Modal */}
       <Dialog
         open={Boolean(cancelModalOrder)}
         onOpenChange={(open) => {
@@ -1013,25 +996,23 @@ export function StudentOrdersTracker({
             <DialogTitle className="font-heading text-xl">
               {modalEval?.canSelfCancel
                 ? `Cancel Order ${cancelModalOrder?.tokenNumber}`
-                : `Request Admin Cancellation · ${cancelModalOrder?.tokenNumber}`}
+                : `Request Cancellation · ${cancelModalOrder?.tokenNumber}`}
             </DialogTitle>
             <DialogDescription>
               {modalEval?.canSelfCancel
-                ? 'Cancelling releases your queue spot immediately and refunds any paid amount straight to your Campus Wallet.'
+                ? 'Cancelling releases your order and refunds any paid amount straight to your Campus Wallet.'
                 : modalEval?.blockingReason}
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleConfirmCancellationAction} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="cancel-reason-input">
-                Mandatory Cancellation Reason
-              </Label>
+              <Label htmlFor="cancel-reason-input">Reason for Cancellation</Label>
               <Input
                 id="cancel-reason-input"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="Explain why you need to cancel..."
+                placeholder="Tell us why you need to cancel..."
                 maxLength={240}
                 required
               />
@@ -1052,8 +1033,8 @@ export function StudentOrdersTracker({
             {cancelModalOrder?.paymentStatus === 'PAID' && (
               <div className="rounded-xl border border-[#2F9E44]/30 bg-[#2F9E44]/10 p-3 text-xs text-[#2F9E44]">
                 {modalEval?.canSelfCancel
-                  ? `Instant Refund: ₹${cancelModalOrder.totalAmount} will be credited to your Campus Wallet immediately.`
-                  : `If Admin approves, ₹${cancelModalOrder.totalAmount} will be refunded to your Campus Wallet.`}
+                  ? `₹${cancelModalOrder.totalAmount} will be refunded immediately to your Campus Wallet.`
+                  : `If approved, ₹${cancelModalOrder.totalAmount} will be refunded to your Campus Wallet.`}
               </div>
             )}
 
@@ -1076,8 +1057,8 @@ export function StudentOrdersTracker({
                 )}
                 <span>
                   {modalEval?.canSelfCancel
-                    ? 'Confirm Cancel & Refund'
-                    : 'Submit Admin Request'}
+                    ? 'Confirm Cancel'
+                    : 'Submit Request'}
                 </span>
               </Button>
             </div>

@@ -52,6 +52,14 @@ import {
 } from '@/lib/firebase/wasteService';
 import type { WastePickupRequestDoc } from '@/types/firestore';
 
+function formatPickupLabel(value: string): string {
+  return value
+    .toLowerCase()
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
 interface BarcodeDetectorResult {
   rawValue?: string;
 }
@@ -431,7 +439,7 @@ export function CollectorWastePickupPanel({ actor }: { actor: WasteActor }) {
   return (
     <div className="space-y-6">
       {/* Daily KPI Strip */}
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
         <Card className="p-4">
           <p className="text-xs font-semibold text-[var(--mealo-muted)]">
             Today&apos;s Open Tasks
@@ -538,15 +546,15 @@ export function CollectorWastePickupPanel({ actor }: { actor: WasteActor }) {
                 {requests.length === 0 ? (
                   <>
                     <p className="font-heading text-base font-bold text-[var(--mealo-charcoal)]">
-                      0 pickup tasks · No pickup tasks yet
+                      No Pickup Tasks Yet
                     </p>
                     <p className="mt-1 text-xs">
-                      Kitchen waste and wastewater pickup requests from staff will appear here.
+                      Waste and water pickup requests from kitchen staff will appear here.
                     </p>
                   </>
                 ) : (
                   <>
-                    All kitchen waste pickup tasks are cleared for {todayKey}. Check Collection History or Sustainability Analytics.
+                    All pickup tasks are complete for {todayKey}. View Collection History or Campus Eco Impact.
                   </>
                 )}
               </div>
@@ -587,10 +595,10 @@ export function CollectorWastePickupPanel({ actor }: { actor: WasteActor }) {
                                 req.status === 'ASSIGNED' ? 'info' : 'warning'
                               }
                             >
-                              {req.status}
+                              {formatPickupLabel(req.status)}
                             </Badge>
-                            <span className="font-mono text-xs text-[var(--mealo-muted)]">
-                              {req.id} · {req.date} · Shift {req.shift}
+                            <span className="text-xs text-[var(--mealo-muted)]">
+                              {req.date} · Shift {req.shift}
                             </span>
                           </div>
                           <p className="text-base font-bold tabular-nums">
@@ -907,9 +915,9 @@ export function CollectorWastePickupPanel({ actor }: { actor: WasteActor }) {
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="success">{req.status}</Badge>
+                      <Badge variant="success">{formatPickupLabel(req.status)}</Badge>
                       {req.destination && (
-                        <Badge variant="info">{req.destination}</Badge>
+                        <Badge variant="info">{formatPickupLabel(req.destination)}</Badge>
                       )}
                       {req.weightMismatchFlag && (
                         <Badge variant="danger">

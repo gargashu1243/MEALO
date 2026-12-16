@@ -6,10 +6,8 @@ import {
   AlertTriangle,
   ArrowRight,
   Clock,
-  Leaf,
   Minus,
   Plus,
-  QrCode,
   Search,
   ShoppingBag,
   Star,
@@ -21,7 +19,6 @@ import { toast } from 'sonner';
 import { useAppPreferences } from '@/components/providers/AppProviders';
 import { MenuItemImage } from '@/components/menu/MenuItemImage';
 import { LiveEtaBadge } from '@/components/student/LiveEtaBadge';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import {
@@ -38,7 +35,6 @@ import {
   getCategoryLabel,
   getEffectiveItemAvailability,
   getPreBookingLabel,
-  getPrepTypeBadgeLabel,
 } from '@/lib/domain/menu';
 import {
   calculateCartQueueEta,
@@ -118,9 +114,7 @@ export function StudentMenuCatalog({
       (qDoc) => {
         setQueueState(qDoc);
       },
-      () => {
-        // Non-blocking fallback to zero-wait estimates if offline
-      }
+      () => {}
     );
 
     const unsubscribeRatings = subscribeAllRatings((rows) => {
@@ -135,7 +129,6 @@ export function StudentMenuCatalog({
   }, [isAuthenticated]);
 
   const ratingMap = useMemo(() => buildItemRatingMap(ratings), [ratings]);
-
   const catalogItems: MenuItemDoc[] = liveItems;
 
   const catalogMap = useMemo(() => {
@@ -237,45 +230,32 @@ export function StudentMenuCatalog({
     resolvedQueue.queueStatus === 'BUSY' || resolvedQueue.kitchenDelayMinutes > 0;
 
   return (
-    <div className="space-y-6 pb-24">
-      {/* Header & Top Action Bar */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2F9E44]">
-            <Leaf className="h-3.5 w-3.5" />
-            <span>
-              {locale === 'hi'
-                ? '100% शुद्ध शाकाहारी कैंपस रसोई'
-                : '100% Pure Vegetarian Campus Kitchen'}
-            </span>
-          </div>
-          <h1 className="mt-1 font-heading text-2xl font-bold sm:text-3xl">
+    <div className="space-y-5 pb-24">
+      {/* Clean Header & Cart Summary */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-4 sm:p-5 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="font-heading text-2xl font-bold sm:text-3xl">
             {locale === 'hi' ? 'आज का कैंटीन मेनू' : "Today's Canteen Menu"}
           </h1>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
             {locale === 'hi'
-              ? 'लाइव उपलब्धता, रसोई बैच कतार ETA और अग्रिम "समय चाहिए" ऑर्डर विकल्पों के साथ।'
-              : 'Live availability, realtime queue wait ETAs before booking, and advance "Needed by" items.'}
+              ? 'शुद्ध शाकाहारी कैंपस व्यंजन, ताज़ा तैयार।'
+              : 'Fresh pure vegetarian dishes prepared to order.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {cartItems.length > 0 && (
             <LiveEtaBadge
               label={
                 cartEta.kind === 'INSTANT'
                   ? cartEta.rangeText
-                  : `Cart ETA ${cartEta.rangeText}`
+                  : locale === 'hi'
+                    ? `तैयार समय: ${cartEta.rangeText}`
+                    : `Ready in ${cartEta.rangeText}`
               }
             />
           )}
-
-          <Button asChild variant="outline">
-            <Link href="/student/orders">
-              <QrCode className="h-4 w-4 text-[#2F9E44]" />
-              <span>{locale === 'hi' ? 'मेरे ऑर्डर' : 'My Orders'}</span>
-            </Link>
-          </Button>
 
           <Button
             type="button"
@@ -305,17 +285,15 @@ export function StudentMenuCatalog({
           <div className="space-y-0.5">
             <p className="font-heading font-bold text-sm">
               {resolvedQueue.queueStatus === 'BUSY'
-                ? 'Kitchen Currently Marked Busy by Staff'
-                : `Kitchen Delay Active (+${resolvedQueue.kitchenDelayMinutes} min)`}
+                ? 'Kitchen Currently Busy'
+                : `Kitchen Running +${resolvedQueue.kitchenDelayMinutes} min Behind`}
             </p>
             <p>
               {resolvedQueue.queueStatus === 'BUSY'
                 ? resolvedQueue.busyReason ||
-                  'Staff temporarily paused new checkouts while clearing active orders.'
+                  'New orders are briefly paused while the kitchen clears active orders.'
                 : resolvedQueue.delayNote ||
-                  'Current prep backlog added an extra delay.'}{' '}
-              {resolvedQueue.kitchenDelayMinutes > 0 &&
-                `All live ETA previews below include +${resolvedQueue.kitchenDelayMinutes} min delay.`}
+                  'Extra prep time is already reflected in your estimated ready times.'}
             </p>
           </div>
         </div>
@@ -354,7 +332,7 @@ export function StudentMenuCatalog({
               type="button"
               onClick={() => setVegOnly((prev) => !prev)}
               aria-pressed={vegOnly}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                 vegOnly
                   ? 'border-[#2F9E44] bg-[#2F9E44]/12 text-[#2F9E44]'
                   : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] text-[var(--mealo-muted)]'
@@ -368,29 +346,27 @@ export function StudentMenuCatalog({
               type="button"
               onClick={() => setAvailableNowOnly((prev) => !prev)}
               aria-pressed={availableNowOnly}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                 availableNowOnly
                   ? 'border-[#2F9E44] bg-[#2F9E44] text-white'
                   : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)] hover:bg-[#2F9E44]/10'
               }`}
             >
-              <span>{locale === 'hi' ? 'अभी उपलब्ध' : 'Available now'}</span>
+              <span>{locale === 'hi' ? 'अभी उपलब्ध' : 'Available Now'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setPreBookRecommendedOnly((prev) => !prev)}
               aria-pressed={preBookRecommendedOnly}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                 preBookRecommendedOnly
                   ? 'border-[#FF8A3D] bg-[#FF8A3D] text-[#1F2937]'
                   : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)] hover:bg-[#FF8A3D]/15'
               }`}
             >
               <Clock className="h-3.5 w-3.5" />
-              <span>
-                {locale === 'hi' ? 'अग्रिम ऑर्डर' : 'Advance Only'}
-              </span>
+              <span>{locale === 'hi' ? 'प्री-ऑर्डर' : 'Pre-Order'}</span>
             </button>
           </div>
         </div>
@@ -399,7 +375,7 @@ export function StudentMenuCatalog({
         <div
           role="tablist"
           aria-label="Menu categories"
-          className="flex items-center gap-2 overflow-x-auto pb-1 pt-1"
+          className="flex items-center gap-2 overflow-x-auto pb-1 pt-0.5"
         >
           {(['All', ...MENU_CATEGORIES] as const).map((cat) => {
             const active = selectedCategory === cat;
@@ -410,7 +386,7 @@ export function StudentMenuCatalog({
                 aria-selected={active}
                 type="button"
                 onClick={() => setSelectedCategory(cat)}
-                className={`min-h-[40px] whitespace-nowrap rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors shrink-0 ${
+                className={`min-h-[38px] whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors shrink-0 ${
                   active
                     ? 'border-[#2F9E44] bg-[#2F9E44] text-white shadow-sm'
                     : 'border-[var(--mealo-border)] bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)] hover:bg-[#2F9E44]/10'
@@ -445,12 +421,12 @@ export function StudentMenuCatalog({
             <UtensilsCrossed className="h-6 w-6" />
           </div>
           <p className="font-heading text-lg font-semibold pt-2">
-            {locale === 'hi' ? 'अभी कोई मेनू आइटम नहीं है' : 'No menu items yet'}
+            {locale === 'hi' ? 'अभी कोई मेनू आइटम नहीं है' : 'Menu is opening soon'}
           </p>
           <p className="mx-auto max-w-md text-sm text-[var(--mealo-muted)]">
             {locale === 'hi'
-              ? 'कैंटीन एडमिन द्वारा व्यंजन जोड़ते ही वे लाइव कीमत और ETA के साथ यहाँ दिखेंगे।'
-              : 'Once Canteen Admin publishes dishes, they will appear here with live prices and queue ETAs.'}
+              ? 'आज के ताज़ा व्यंजन जल्द ही यहाँ दिखाई देंगे।'
+              : "Today's freshly prepared dishes will appear here shortly."}
           </p>
         </Card>
       ) : filteredItems.length === 0 ? (
@@ -458,7 +434,7 @@ export function StudentMenuCatalog({
           <p className="font-heading text-lg font-semibold">
             {locale === 'hi'
               ? 'कोई मिलता-जुलता व्यंजन नहीं मिला'
-              : 'No dishes match your active filters'}
+              : 'No dishes match your filters'}
           </p>
           <p className="mt-1 text-sm text-[var(--mealo-muted)]">
             {locale === 'hi'
@@ -481,7 +457,7 @@ export function StudentMenuCatalog({
           </Button>
         </Card>
       ) : (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
           {filteredItems.map((item) => {
             const effective = getEffectiveItemAvailability(item, null);
             const isUnavailable = effective.status === 'UNAVAILABLE';
@@ -492,7 +468,6 @@ export function StudentMenuCatalog({
               locale === 'hi'
                 ? item.descriptionHi || item.description
                 : item.description;
-            const prepLabel = getPrepTypeBadgeLabel(item.prepType, locale);
             const preBookLabel = getPreBookingLabel(item.preBookingType, locale);
 
             const singleUnitEta = calculateItemPreviewEta(
@@ -510,38 +485,20 @@ export function StudentMenuCatalog({
               etaContext
             );
 
-            const stepperEta =
-              qtyInCart > 0
-                ? calculateItemPreviewEta(
-                    resolvedQueue.pendingQtyByItem,
-                    {
-                      itemId: item.id,
-                      name: dishName,
-                      prepType: item.prepType,
-                      availabilityStatus: effective.status,
-                      qty: qtyInCart,
-                      batchSize: item.batchSize,
-                      batchTimeMinutes: item.batchTimeMinutes,
-                      bufferMinutes: item.bufferMinutes,
-                    },
-                    etaContext
-                  )
-                : singleUnitEta;
-
             const cardEtaLabel =
               singleUnitEta.kind === 'UNAVAILABLE'
                 ? locale === 'hi'
                   ? 'अभी उपलब्ध नहीं'
-                  : 'Not available now'
+                  : 'Sold out'
                 : singleUnitEta.kind === 'INSTANT'
                   ? singleUnitEta.delayMinutes > 0
-                    ? `Instant (+${singleUnitEta.delayMinutes}m delay)`
+                    ? `~${singleUnitEta.delayMinutes} min`
                     : locale === 'hi'
-                      ? 'तुरंत तैयार (Instant)'
-                      : 'Instant'
+                      ? 'तुरंत तैयार'
+                      : 'Ready now'
                   : locale === 'hi'
-                    ? `अभी ऑर्डर करने पर ~${singleUnitEta.midpointMinutes} मि में तैयार`
-                    : `Ready in ~${singleUnitEta.midpointMinutes} min if ordered now`;
+                    ? `~${singleUnitEta.midpointMinutes} मि`
+                    : `~${singleUnitEta.minMinutes}–${singleUnitEta.maxMinutes} min`;
 
             return (
               <Card
@@ -562,7 +519,7 @@ export function StudentMenuCatalog({
 
                   {isUnavailable && (
                     <div className="mt-2 rounded-xl bg-[#1F2937]/90 px-3 py-1.5 text-center text-xs font-semibold text-white">
-                      {locale === 'hi' ? 'अभी उपलब्ध नहीं है' : 'Not available now'}
+                      {locale === 'hi' ? 'अभी उपलब्ध नहीं है' : 'Sold out for now'}
                     </div>
                   )}
                 </div>
@@ -580,7 +537,11 @@ export function StudentMenuCatalog({
                         <span>{getCategoryLabel(item.category, locale)}</span>
                       </span>
 
-                      <span className="truncate">{prepLabel}</span>
+                      <LiveEtaBadge
+                        label={cardEtaLabel}
+                        unavailable={isUnavailable}
+                        size="xs"
+                      />
                     </div>
 
                     <div className="flex items-start justify-between gap-2">
@@ -599,8 +560,7 @@ export function StudentMenuCatalog({
                           {ratingMap[item.id].average.toFixed(1)}
                         </span>
                         <span className="text-[var(--mealo-muted)] font-normal tabular-nums">
-                          ({ratingMap[item.id].count}{' '}
-                          {ratingMap[item.id].count === 1 ? 'rating' : 'ratings'})
+                          ({ratingMap[item.id].count})
                         </span>
                       </div>
                     )}
@@ -611,43 +571,11 @@ export function StudentMenuCatalog({
                       </p>
                     )}
 
-                    {/* Location (1): Menu card live ETA preview */}
-                    <div className="pt-0.5 space-y-1">
-                      <LiveEtaBadge
-                        label={cardEtaLabel}
-                        unavailable={isUnavailable}
-                        size="xs"
-                        className="w-fit whitespace-normal text-left"
-                      />
-                      {!isUnavailable && busyOrDelayActive && (
-                        <p className="text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
-                          {resolvedQueue.queueStatus === 'BUSY'
-                            ? 'Kitchen Busy'
-                            : ''}
-                          {resolvedQueue.queueStatus === 'BUSY' &&
-                          resolvedQueue.kitchenDelayMinutes > 0
-                            ? ' · '
-                            : ''}
-                          {resolvedQueue.kitchenDelayMinutes > 0
-                            ? `+${resolvedQueue.kitchenDelayMinutes}m kitchen delay added`
-                            : ''}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="pt-0.5 text-xs font-medium">
-                      <span
-                        className={
-                          item.preBookingType === 'required'
-                            ? 'text-[#B45309] dark:text-[#FBBF24]'
-                            : item.preBookingType === 'recommended'
-                              ? 'text-[#2F9E44]'
-                              : 'text-[var(--mealo-muted)]'
-                        }
-                      >
+                    {item.preBookingType === 'required' && (
+                      <p className="text-[11px] font-semibold text-[#B45309] dark:text-[#FBBF24]">
                         {preBookLabel}
-                      </span>
-                    </div>
+                      </p>
+                    )}
 
                     {isLimited && effective.limitedQtyRemaining !== undefined && (
                       <p className="text-xs font-semibold text-[#B45309] dark:text-[#FBBF24] tabular-nums">
@@ -658,8 +586,8 @@ export function StudentMenuCatalog({
                     )}
                   </div>
 
-                  {/* Add-to-cart / Stepper + Location (2): Live Stepper ETA */}
-                  <div className="pt-1 space-y-1.5">
+                  {/* Single consistent button / stepper */}
+                  <div className="pt-1">
                     {isUnavailable ? (
                       <Button
                         type="button"
@@ -667,7 +595,7 @@ export function StudentMenuCatalog({
                         disabled
                         className="w-full"
                       >
-                        {locale === 'hi' ? 'अनुपलब्ध' : 'Not available now'}
+                        {locale === 'hi' ? 'अनुपलब्ध' : 'Sold out'}
                       </Button>
                     ) : qtyInCart === 0 ? (
                       <Button
@@ -679,43 +607,27 @@ export function StudentMenuCatalog({
                         <span>{locale === 'hi' ? 'कार्ट में जोड़ें' : 'Add to Cart'}</span>
                       </Button>
                     ) : (
-                      <>
-                        <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#2F9E44] bg-[#2F9E44]/8 px-2">
-                          <button
-                            type="button"
-                            aria-label={`Decrease quantity of ${item.name}`}
-                            onClick={() => decrementItem(item.id)}
-                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
-                          >
-                            <Minus className="h-4 w-4" />
-                          </button>
-                          <span className="font-heading text-sm font-bold text-[#2F9E44] tabular-nums">
-                            {qtyInCart}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Increase quantity of ${item.name}`}
-                            onClick={() => handleIncrement(item)}
-                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
-                          >
-                            <Plus className="h-4 w-4" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2">
-                          <LiveEtaBadge
-                            size="xs"
-                            label={
-                              stepperEta.kind === 'INSTANT'
-                                ? stepperEta.rangeText
-                                : mountedNowMs
-                                  ? `Qty ${qtyInCart}: ${stepperEta.rangeText} · by ${stepperEta.expectedClockText}`
-                                  : `Qty ${qtyInCart}: ${stepperEta.rangeText}`
-                            }
-                            className="w-full justify-center"
-                          />
-                        </div>
-                      </>
+                      <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#2F9E44] bg-[#2F9E44]/8 px-2">
+                        <button
+                          type="button"
+                          aria-label={`Decrease quantity of ${item.name}`}
+                          onClick={() => decrementItem(item.id)}
+                          className="inline-flex min-h-[38px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
+                        >
+                          <Minus className="h-4 w-4" />
+                        </button>
+                        <span className="font-heading text-sm font-bold text-[#2F9E44] tabular-nums">
+                          {qtyInCart}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase quantity of ${item.name}`}
+                          onClick={() => handleIncrement(item)}
+                          className="inline-flex min-h-[38px] min-w-[40px] items-center justify-center rounded-lg text-[#2F9E44] hover:bg-[#2F9E44]/15"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -725,30 +637,31 @@ export function StudentMenuCatalog({
         </div>
       )}
 
-      {/* Sticky Cart Bar with Live Cart Summary ETA */}
+      {/* Sticky Bottom Cart Bar */}
       {cartTotals.totalQty > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--mealo-border)] bg-[var(--mealo-surface)]/95 px-4 py-2.5 backdrop-blur-md shadow-lg">
-          <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-2">
-                <LiveEtaBadge
-                  size="xs"
-                  label={
-                    cartEta.kind === 'INSTANT'
-                      ? cartEta.rangeText
-                      : mountedNowMs
-                        ? `${cartEta.rangeText} · by ${cartEta.expectedClockText}`
-                        : cartEta.rangeText
-                  }
-                />
-              </div>
-              <p className="font-heading text-base font-bold text-[var(--mealo-charcoal)] tabular-nums">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--mealo-border)] bg-[var(--mealo-surface)]/95 px-3 py-2.5 backdrop-blur-md shadow-lg sm:px-4">
+          <div className="mx-auto flex max-w-2xl items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <p className="font-heading text-sm sm:text-base font-bold text-[var(--mealo-charcoal)] tabular-nums truncate">
                 {cartTotals.totalQty}{' '}
                 {cartTotals.totalQty === 1 ? 'item' : 'items'} ·{' '}
                 <span className="text-[#FF8A3D]">₹{cartTotals.subtotal}</span>
               </p>
+              <p className="text-[11px] font-medium text-[#2F9E44] truncate">
+                {cartEta.kind === 'INSTANT'
+                  ? cartEta.rangeText
+                  : mountedNowMs
+                    ? `Ready in ${cartEta.rangeText} · by ${cartEta.expectedClockText}`
+                    : `Ready in ${cartEta.rangeText}`}
+              </p>
             </div>
-            <Button type="button" variant="accent" onClick={() => setCartOpen(true)}>
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
+              onClick={() => setCartOpen(true)}
+              className="min-h-[42px] px-4 shrink-0"
+            >
               <ShoppingBag className="h-4 w-4" />
               <span>{locale === 'hi' ? 'कार्ट देखें' : 'View Cart'}</span>
             </Button>
@@ -756,18 +669,18 @@ export function StudentMenuCatalog({
         </div>
       )}
 
-      {/* Cart Drawer / Modal — Location (2) & (3): Stepper ETA + Cart Summary ETA */}
+      {/* Cart Drawer / Modal */}
       <Dialog open={cartOpen} onOpenChange={setCartOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ShoppingBag className="h-5 w-5 text-[#2F9E44]" />
-              <span>{locale === 'hi' ? 'आपका मीलो कार्ट' : 'Your Mealo Cart'}</span>
+              <span>{locale === 'hi' ? 'आपका मीलो कार्ट' : 'Your Cart'}</span>
             </DialogTitle>
             <DialogDescription>
               {cartTotals.requiresAdvanceApproval
-                ? 'Cart contains an Advance-only dish. Pick a Needed-by time at checkout.'
-                : 'Live ETA updates automatically with kitchen queue activity.'}
+                ? 'Contains a pre-order item. Choose your preferred pickup time at checkout.'
+                : 'Review your dishes and proceed to checkout.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -775,13 +688,13 @@ export function StudentMenuCatalog({
             <div className="py-8 text-center text-sm text-[var(--mealo-muted)]">
               {locale === 'hi'
                 ? 'आपका कार्ट खाली है। मेनू से व्यंजन जोड़ें।'
-                : 'Your cart is empty. Add vegetarian campus dishes from the menu.'}
+                : 'Your cart is empty. Add fresh dishes from the menu.'}
             </div>
           ) : (
             <div className="space-y-4">
               {cartTotals.requiresAdvanceApproval && (
                 <div className="rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3 text-xs font-medium text-[#B45309] dark:text-[#FBBF24]">
-                  Cart includes an Advance-only item (Type D). Select a &ldquo;Needed by&rdquo; time at checkout for Staff/Admin approval.
+                  Your cart includes a pre-order dish. Select your needed-by time on the checkout screen.
                 </div>
               )}
 
@@ -813,26 +726,24 @@ export function StudentMenuCatalog({
                       key={entry.itemId}
                       className="flex items-center justify-between gap-3 rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-3"
                     >
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 space-y-0.5">
                         <p className="font-semibold text-sm truncate">
                           {locale === 'hi' ? entry.nameHi : entry.name}
                         </p>
                         <p className="text-xs font-semibold text-[#FF8A3D] tabular-nums">
                           ₹{entry.price} × {entry.qty} = ₹{entry.price * entry.qty}
                         </p>
-                        <LiveEtaBadge
-                          size="xs"
-                          unavailable={entryEta.kind === 'UNAVAILABLE'}
-                          label={entryEta.rangeText}
-                        />
+                        <p className="text-[11px] text-[var(--mealo-muted)]">
+                          {entryEta.rangeText}
+                        </p>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           aria-label={`Decrease ${entry.name}`}
                           onClick={() => decrementItem(entry.itemId)}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -850,7 +761,7 @@ export function StudentMenuCatalog({
                             const res = incrementItem(entry.itemId, maxQty);
                             if (!res.ok && res.reason) toast.warning(res.reason);
                           }}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--mealo-border)] bg-[var(--mealo-surface)]"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -858,7 +769,7 @@ export function StudentMenuCatalog({
                           type="button"
                           aria-label={`Remove ${entry.name}`}
                           onClick={() => removeItem(entry.itemId)}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#EF4444] hover:bg-[#EF4444]/10"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#EF4444] hover:bg-[#EF4444]/10"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -868,11 +779,10 @@ export function StudentMenuCatalog({
                 })}
               </div>
 
-              {/* Cart Summary Live ETA Box */}
-              <div className="rounded-xl border border-[#2F9E44]/25 bg-[#DCFCE7]/40 p-3 space-y-1.5 dark:bg-[#22C55E]/10">
+              <div className="rounded-xl border border-[#2F9E44]/25 bg-[#DCFCE7]/40 p-3 dark:bg-[#22C55E]/10">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#15803D] dark:text-[#86EFAC]">
-                    Live Cart ETA (Longest Dish)
+                    Estimated Ready Time
                   </span>
                   <LiveEtaBadge
                     label={
@@ -885,18 +795,15 @@ export function StudentMenuCatalog({
                   />
                 </div>
                 {busyOrDelayActive && (
-                  <p className="text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
+                  <p className="mt-1 text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
                     {resolvedQueue.queueStatus === 'BUSY'
-                      ? 'Kitchen is currently marked Busy. '
+                      ? 'Kitchen is currently busy. '
                       : ''}
                     {resolvedQueue.kitchenDelayMinutes > 0
                       ? `Includes +${resolvedQueue.kitchenDelayMinutes} min kitchen delay.`
                       : ''}
                   </p>
                 )}
-                <p className="text-[11px] text-[var(--mealo-muted)]">
-                  Estimate only — only kitchen staff can mark an order Ready.
-                </p>
               </div>
 
               <div className="flex items-center justify-between border-t border-[var(--mealo-border)] pt-3">

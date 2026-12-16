@@ -80,7 +80,10 @@ function getSecondaryAuth() {
   return getAuth(secondaryApp);
 }
 
-export async function syncServerSessionCookie(user: FirebaseUser): Promise<{
+export async function syncServerSessionCookie(
+  user: FirebaseUser,
+  forceRefresh = false
+): Promise<{
   authenticated: boolean;
   role?: UserRole;
   status?: string;
@@ -89,11 +92,14 @@ export async function syncServerSessionCookie(user: FirebaseUser): Promise<{
   rejected?: boolean;
   rejectionReason?: string;
   needsRegistration?: boolean;
+  cookieBlocked?: boolean;
   error?: string;
 }> {
-  const idToken = await user.getIdToken(true);
+  const idToken = await user.getIdToken(forceRefresh);
   const res = await fetch('/api/auth/session', {
     method: 'POST',
+    credentials: 'include',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken }),
   });
@@ -131,11 +137,37 @@ export async function syncServerSessionCookie(user: FirebaseUser): Promise<{
     role: UserRole;
     status: string;
   };
+
+  if (data.authenticated) {
+    const checkRes = await fetch('/api/auth/session', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    }).catch(() => null);
+    if (checkRes && checkRes.ok) {
+      const checkJson = (await checkRes.json().catch(() => null)) as {
+        valid?: boolean;
+      } | null;
+      if (checkJson && checkJson.valid === false) {
+        return {
+          authenticated: false,
+          cookieBlocked: true,
+          error:
+            'Your browser blocked the login cookie in this embedded frame. Open Mealo in a new tab or enable cookies for this site, then sign in again.',
+        };
+      }
+    }
+  }
+
   return data;
 }
 
 export async function clearServerSessionCookie(): Promise<void> {
-  await fetch('/api/auth/session', { method: 'DELETE' });
+  await fetch('/api/auth/session', {
+    method: 'DELETE',
+    credentials: 'include',
+    cache: 'no-store',
+  });
 }
 
 export async function registerAccount(params: {
@@ -334,7 +366,7 @@ export async function registerAccount(params: {
       }
       if (isPermissionDeniedError(err)) {
         throw new Error(
-          'Pending Staff/Collector self-registration requires deploying the updated Firestore rules (firebase deploy --only firestore:rules), or an Admin can create your account from /admin.'
+          'Unable to submit your registration right now. Please ask a canteen administrator to create your account.'
         );
       }
       handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);

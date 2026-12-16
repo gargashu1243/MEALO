@@ -75,7 +75,7 @@ function extractAuthError(err: unknown): {
       return {
         code,
         message:
-          'Email/Password sign-in is disabled in Firebase Console. Enable Email/Password in Authentication -> Sign-in method, or use Google below.',
+          'Email & password sign-up is currently unavailable. Please use Google Sign-In below.',
       };
     }
     if (code === 'auth/weak-password') {
@@ -89,6 +89,40 @@ function extractAuthError(err: unknown): {
       return {
         code,
         message: 'Google sign-in window was closed before completing.',
+      };
+    }
+    if (code === 'auth/popup-blocked') {
+      return {
+        code,
+        message:
+          'Your browser blocked the Google sign-in popup. Allow popups for this site or register with email & password.',
+      };
+    }
+    if (code === 'auth/cancelled-popup-request') {
+      return {
+        code,
+        message:
+          'A Google sign-in window is already open. Please finish or close it and try again.',
+      };
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        code,
+        message:
+          'Google Sign-In is not authorized for this preview domain yet. Please use email & password registration.',
+      };
+    }
+    if (code === 'auth/network-request-failed') {
+      return {
+        code,
+        message:
+          'Network error reaching Firebase Auth. Check your connection and try again.',
+      };
+    }
+    if (code === 'auth/invalid-email') {
+      return {
+        code,
+        message: 'Enter a valid email address.',
       };
     }
   }
@@ -109,6 +143,11 @@ function extractAuthError(err: unknown): {
     code: 'unknown',
     message: cleanMessage,
   };
+}
+
+function getDefaultPostAuthPath(role: string): string {
+  if (role === 'student') return '/student/menu';
+  return getRoleHomePath(role as 'staff' | 'collector' | 'admin');
 }
 
 function RegisterContent() {
@@ -145,8 +184,12 @@ function RegisterContent() {
   );
 
   useEffect(() => {
+    router.prefetch('/student/menu');
+  }, [router]);
+
+  useEffect(() => {
     if (authReady && profile && !submitting) {
-      router.replace(getRoleHomePath(profile.role));
+      router.replace(getDefaultPostAuthPath(profile.role));
     }
   }, [authReady, profile, submitting, router]);
 
@@ -206,17 +249,17 @@ function RegisterContent() {
           email: email.trim().toLowerCase(),
         });
         toast.info(PENDING_APPROVAL_MESSAGE);
+        setSubmitting(false);
         return;
       }
 
       await refreshProfile();
-      toast.success('Student account created! Redirecting to your portal.');
-      router.replace('/student');
+      toast.success('Account ready! Opening today’s menu.');
+      router.replace('/student/menu');
     } catch (err) {
       const parsed = extractAuthError(err);
       setFormBanner(parsed.message);
       toast.error('Registration failed', { description: parsed.message });
-    } finally {
       setSubmitting(false);
     }
   };
@@ -228,15 +271,15 @@ function RegisterContent() {
       const loaded = await signInWithGoogle();
       if (loaded) {
         toast.success(`Welcome back, ${loaded.displayName}`);
-        router.replace(getRoleHomePath(loaded.role));
+        router.replace(getDefaultPostAuthPath(loaded.role));
       } else {
         toast.info('Google connected. Complete your registration fields below.');
+        setSubmitting(false);
       }
     } catch (err) {
       const parsed = extractAuthError(err);
       setFormBanner(parsed.message);
       toast.error('Google Sign-In blocked', { description: parsed.message });
-    } finally {
       setSubmitting(false);
     }
   };
@@ -285,9 +328,10 @@ function RegisterContent() {
                   </strong>{' '}
                   request for <strong>{pendingSubmitted.name}</strong> (
                   {pendingSubmitted.email}) has been queued for the canteen
-                  administrator. Once approved, you will receive your official{' '}
-                  {pendingSubmitted.role === 'staff' ? 'STF' : 'ECO'} ID and
-                  can sign in.
+                  administrator. Once approved, your official{' '}
+                  {pendingSubmitted.role === 'staff' ? 'STF' : 'ECO'} ID will be
+                  assigned and you can sign in using your registered email (or
+                  Google).
                 </p>
                 <div className="mt-5 flex flex-wrap gap-3">
                   <Button asChild>

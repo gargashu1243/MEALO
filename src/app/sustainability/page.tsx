@@ -36,23 +36,23 @@ export default function SustainabilityPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            <div className="flex flex-col gap-4 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-6 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-4 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-5 sm:p-6 mealo-card-shadow sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2F9E44]">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#2F9E44]">
                   <Leaf className="h-4 w-4" />
-                  <span>Campus Sustainability &amp; Circular Economy</span>
+                  <span>Green Campus</span>
                 </div>
                 <h1 className="mt-1 font-heading text-2xl font-bold sm:text-3xl">
-                  Mealo Green Impact Analytics
+                  Campus Eco Impact
                 </h1>
                 <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                  Real-time campus food waste diversion, compost &amp; vermicompost yields, and greywater reuse telemetry.
+                  Food waste composted, surplus meals saved, and water reused across campus.
                 </p>
               </div>
-              <Button asChild variant="outline">
+              <Button asChild variant="outline" size="sm" className="self-start sm:self-auto">
                 <Link href={getRoleHomePath(profile.role)}>
                   <ArrowLeft className="h-4 w-4" />
-                  <span>Back to Portal</span>
+                  <span>Back to Account</span>
                 </Link>
               </Button>
             </div>

@@ -29,6 +29,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { formatAccountStatusLabel } from '@/lib/domain/auth';
 import { getLocalDateKey, type CampusShiftNum } from '@/lib/domain/slots';
 import { completeTemporaryPasswordChange } from '@/lib/firebase/authService';
 import {
@@ -194,18 +195,21 @@ export function StaffDashboard({
 
   return (
     <div className="space-y-6">
-      {/* Tablet-First Kitchen Header */}
-      <Card className="p-5 sm:p-6 space-y-5">
+      {/* Kitchen Header */}
+      <Card className="p-4 sm:p-6 space-y-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#FF8A3D]">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#FF8A3D]">
               <Utensils className="h-4 w-4" />
-              <span>Kitchen Staff Console · Tablet-First</span>
+              <span>Kitchen Staff Console</span>
+              <Badge variant="success" className="px-2.5 py-0.5 text-xs">
+                {formatAccountStatusLabel(profile.status)}
+              </Badge>
             </div>
             <h1 className="mt-1 font-heading text-2xl font-bold sm:text-3xl">
               {staffDoc?.name ?? profile.displayName}
             </h1>
-            <p className="mt-1 text-sm text-[var(--mealo-muted)]">
+            <p className="mt-1 text-xs sm:text-sm text-[var(--mealo-muted)]">
               Staff ID:{' '}
               <strong className="font-mono text-[var(--mealo-charcoal)]">
                 {staffDoc?.staffId ?? profile.staffCode ?? '—'}
@@ -215,29 +219,27 @@ export function StaffDashboard({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <Badge variant="success" className="px-3 py-1.5 text-xs">
-              {profile.status}
-            </Badge>
-            <Button asChild variant="outline" size="staff">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <Button asChild variant="outline" size="sm" className="min-h-[42px]">
               <Link href="/display" target="_blank">
-                <Monitor className="h-5 w-5 text-[#2F9E44]" />
+                <Monitor className="h-4 w-4 text-[#2F9E44]" />
                 <span>Counter Display</span>
               </Link>
             </Button>
-            <Button asChild variant="outline" size="staff">
+            <Button asChild variant="outline" size="sm" className="min-h-[42px]">
               <Link href="/sustainability">
-                <BarChart3 className="h-5 w-5 text-[#FF8A3D]" />
-                <span>Eco Dashboard</span>
+                <BarChart3 className="h-4 w-4 text-[#FF8A3D]" />
+                <span>Eco Impact</span>
               </Link>
             </Button>
             <Button
               type="button"
               variant="outline"
-              size="staff"
+              size="sm"
+              className="col-span-2 sm:col-span-1 min-h-[42px]"
               onClick={onLogout}
             >
-              <LogOut className="h-5 w-5" />
+              <LogOut className="h-4 w-4" />
               <span>Sign Out</span>
             </Button>
           </div>
@@ -347,10 +349,10 @@ export function StaffDashboard({
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
               {isQueueBusy
-                ? `Queue is manually marked BUSY — new online checkouts are paused.${
+                ? `Queue is currently set to Busy — new online orders are paused.${
                     resolvedQueue.busyReason ? ` (${resolvedQueue.busyReason})` : ''
                   }`
-                : `Active queue (${counters.activeTotal}) reached manual limit (${resolvedQueue.manualActiveLimit}). Nothing auto-closes—switch to Busy manually if needed.`}
+                : `Active orders (${counters.activeTotal}) reached the soft limit (${resolvedQueue.manualActiveLimit}). Switch to Busy manually if needed.`}
             </span>
           </div>
           <Button
@@ -359,22 +361,22 @@ export function StaffDashboard({
             variant="outline"
             onClick={() => setActiveTab('queue')}
           >
-            Manage Queue Toggle
+            Queue Controls
           </Button>
         </div>
       )}
 
-      {/* Big Tablet-First Navigation Tabs */}
-      <div className="flex flex-wrap gap-2.5 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-3 mealo-card-shadow">
+      {/* Navigation Tabs */}
+      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-2.5 mealo-card-shadow sm:flex sm:flex-wrap">
         <Button
           type="button"
-          size="staff"
+          size="sm"
           variant={activeTab === 'kanban' ? 'default' : 'outline'}
           onClick={() => setActiveTab('kanban')}
-          className="flex-1 min-w-[175px]"
+          className="min-h-[44px] sm:flex-1 sm:min-w-[155px]"
         >
-          <LayoutGrid className="h-5 w-5" />
-          <span>Kanban &amp; Batches</span>
+          <LayoutGrid className="h-4 w-4" />
+          <span>Orders Board</span>
           {counters.activeTotal > 0 && (
             <Badge
               variant={activeTab === 'kanban' ? 'neutral' : 'warning'}
@@ -387,12 +389,12 @@ export function StaffDashboard({
 
         <Button
           type="button"
-          size="staff"
+          size="sm"
           variant={activeTab === 'qr_walkin' ? 'accent' : 'outline'}
           onClick={() => setActiveTab('qr_walkin')}
-          className="flex-1 min-w-[175px]"
+          className="min-h-[44px] sm:flex-1 sm:min-w-[155px]"
         >
-          <QrCode className="h-5 w-5" />
+          <QrCode className="h-4 w-4" />
           <span>QR &amp; Walk-In</span>
           {counters.readyCount > 0 && (
             <Badge variant="success" className="ml-1 tabular-nums">
@@ -403,40 +405,40 @@ export function StaffDashboard({
 
         <Button
           type="button"
-          size="staff"
+          size="sm"
           variant={activeTab === 'queue' ? 'default' : 'outline'}
           onClick={() => setActiveTab('queue')}
-          className="flex-1 min-w-[175px]"
+          className="min-h-[44px] sm:flex-1 sm:min-w-[155px]"
         >
-          <Sliders className="h-5 w-5" />
+          <Sliders className="h-4 w-4" />
           <span>Queue Controls</span>
           <Badge
             variant={isQueueBusy ? 'danger' : isOverActiveLimit ? 'warning' : 'success'}
             className="ml-1 tabular-nums"
           >
-            {isQueueBusy ? 'BUSY' : `${counters.activeTotal}/${resolvedQueue.manualActiveLimit}`}
+            {isQueueBusy ? 'Busy' : `${counters.activeTotal}/${resolvedQueue.manualActiveLimit}`}
           </Badge>
         </Button>
 
         <Button
           type="button"
-          size="staff"
+          size="sm"
           variant={activeTab === 'menu' ? 'default' : 'outline'}
           onClick={() => setActiveTab('menu')}
-          className="flex-1 min-w-[150px]"
+          className="min-h-[44px] sm:flex-1 sm:min-w-[130px]"
         >
-          <Utensils className="h-5 w-5" />
+          <Utensils className="h-4 w-4" />
           <span>Menu Items</span>
         </Button>
 
         <Button
           type="button"
-          size="staff"
+          size="sm"
           variant={activeTab === 'waste' ? 'default' : 'outline'}
           onClick={() => setActiveTab('waste')}
-          className="flex-1 min-w-[165px]"
+          className="col-span-2 min-h-[44px] sm:col-span-1 sm:flex-1 sm:min-w-[140px]"
         >
-          <Recycle className="h-5 w-5" />
+          <Recycle className="h-4 w-4" />
           <span>Waste &amp; Pickup</span>
         </Button>
       </div>

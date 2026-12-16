@@ -60,11 +60,11 @@ export function StudentGreenImpactCard({
   }, [summaries]);
 
   return (
-    <Card className="border-[#2F9E44]/30 bg-gradient-to-br from-[#2F9E44]/8 via-[var(--mealo-surface)] to-[#FF8A3D]/6 p-6">
+    <Card className="border-[#2F9E44]/30 bg-gradient-to-br from-[#2F9E44]/8 via-[var(--mealo-surface)] to-[#FF8A3D]/6 p-5 sm:p-6">
       <CardHeader className="p-0 pb-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2F9E44]">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#2F9E44]">
               <Leaf className="h-4 w-4" />
               <span>Your Green Impact</span>
             </div>
@@ -75,22 +75,21 @@ export function StudentGreenImpactCard({
               </span>
             </CardTitle>
           </div>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className="self-start sm:self-auto">
             <Link href="/sustainability">
               <BarChart3 className="h-4 w-4 text-[#2F9E44]" />
-              <span>Campus Eco Charts</span>
+              <span>Campus Impact</span>
             </Link>
           </Button>
         </div>
       </CardHeader>
 
       <CardContent className="p-0 space-y-4">
-        {/* Progress Bar */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-[var(--mealo-muted)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--mealo-muted)]">
             <span>
-              Earn <strong>+10 pts</strong> per advance order pickup ·{' '}
-              <strong>+5 pts</strong> per instant pickup
+              Earn <strong>+10 pts</strong> per pre-order ·{' '}
+              <strong>+5 pts</strong> per quick pickup
             </span>
             <span className="font-semibold tabular-nums">
               {tierInfo.nextThreshold
@@ -106,12 +105,11 @@ export function StudentGreenImpactCard({
           </div>
         </div>
 
-        {/* Personal & Campus Stats */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mealo-muted)]">
-              <Award className="h-3.5 w-3.5 text-[#2F9E44]" />
-              <span>Advance Orders Served</span>
+              <Award className="h-3.5 w-3.5 shrink-0 text-[#2F9E44]" />
+              <span>Pre-Orders</span>
             </div>
             <p className="mt-1 font-heading text-xl font-bold tabular-nums">
               {metrics.preOrdersCompleted}
@@ -120,8 +118,8 @@ export function StudentGreenImpactCard({
 
           <div className="rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mealo-muted)]">
-              <Leaf className="h-3.5 w-3.5 text-[#FF8A3D]" />
-              <span>Prep Waste Avoided</span>
+              <Leaf className="h-3.5 w-3.5 shrink-0 text-[#FF8A3D]" />
+              <span>Food Saved</span>
             </div>
             <p className="mt-1 font-heading text-xl font-bold tabular-nums">
               {metrics.estimatedFoodSavedKg} kg
@@ -130,7 +128,7 @@ export function StudentGreenImpactCard({
 
           <div className="rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mealo-muted)]">
-              <Sprout className="h-3.5 w-3.5 text-[#2F9E44]" />
+              <Sprout className="h-3.5 w-3.5 shrink-0 text-[#2F9E44]" />
               <span>Campus Compost</span>
             </div>
             <p className="mt-1 font-heading text-xl font-bold tabular-nums text-[#2F9E44]">
@@ -140,8 +138,8 @@ export function StudentGreenImpactCard({
 
           <div className="rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] p-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--mealo-muted)]">
-              <Droplets className="h-3.5 w-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-              <span>Water Reused</span>
+              <Droplets className="h-3.5 w-3.5 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
+              <span>Water Saved</span>
             </div>
             <p className="mt-1 font-heading text-xl font-bold tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
               {campusTotals.waterReusedL} L
