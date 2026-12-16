@@ -10,6 +10,11 @@ export default function createConfig(phase) {
   const nextConfig = {
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
     output: 'standalone',
+    experimental: {
+      cpus: 1,
+      workerThreads: false,
+      webpackBuildWorker: false,
+    },
     images: {
       unoptimized: true,
     },
