@@ -825,7 +825,7 @@ export function AdminUsersPanel({
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="font-semibold">{u.displayName}</p>
                               <Badge variant="warning">Pending</Badge>
-                              <Badge variant="outline">{reqRole}</Badge>
+                              <Badge variant="neutral">{reqRole}</Badge>
                             </div>
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--mealo-muted)]">
                               <span className="inline-flex items-center gap-1">

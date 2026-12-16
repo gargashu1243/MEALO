@@ -1349,6 +1349,9 @@
   .overflow-hidden {
     overflow: hidden;
   }
+  .overflow-visible {
+    overflow: visible;
+  }
   .overflow-x-auto {
     overflow-x: auto;
   }
@@ -1900,6 +1903,9 @@
   .mask-repeat {
     mask-repeat: repeat;
   }
+  .fill-\[\#FF8A3D\] {
+    fill: #FF8A3D;
+  }
   .object-contain {
     object-fit: contain;
   }
@@ -2261,6 +2267,9 @@
   }
   .text-\[\#F9FAFB\] {
     color: #F9FAFB;
+  }
+  .text-\[\#F59E0B\] {
+    color: #F59E0B;
   }
   .text-\[\#FF8A3D\] {
     color: #FF8A3D;
@@ -2656,6 +2665,9 @@
     .hover\:bg-\[\#2F9E44\]\/10:hover {
       background-color: color-mix(in oklab, #2F9E44 10%, transparent);
     }
+    .hover\:bg-\[\#2F9E44\]\/12:hover {
+      background-color: color-mix(in oklab, #2F9E44 12%, transparent);
+    }
     .hover\:bg-\[\#2F9E44\]\/15:hover {
       background-color: color-mix(in oklab, #2F9E44 15%, transparent);
     }
@@ -2670,6 +2682,9 @@
     }
     .hover\:bg-\[\#EF4444\]\/10:hover {
       background-color: color-mix(in oklab, #EF4444 10%, transparent);
+    }
+    .hover\:bg-\[\#F59E0B\]\/20:hover {
+      background-color: color-mix(in oklab, #F59E0B 20%, transparent);
     }
     .hover\:bg-\[\#FF8A3D\]\/15:hover {
       background-color: color-mix(in oklab, #FF8A3D 15%, transparent);
@@ -2690,6 +2705,9 @@
       .hover\:bg-\[var\(--mealo-cream\)\]\/60:hover {
         background-color: color-mix(in oklab, var(--mealo-cream) 60%, transparent);
       }
+    }
+    .hover\:bg-\[var\(--mealo-surface\)\]:hover {
+      background-color: var(--mealo-surface);
     }
     .hover\:bg-black\/5:hover {
       background-color: color-mix(in srgb, #000 5%, transparent);
@@ -2844,6 +2862,9 @@
     }
     .sm\:items-end {
       align-items: flex-end;
+    }
+    .sm\:items-start {
+      align-items: flex-start;
     }
     .sm\:justify-between {
       justify-content: space-between;

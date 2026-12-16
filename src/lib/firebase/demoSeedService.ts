@@ -21,7 +21,7 @@ import {
 import firebaseConfig from '../../../firebase-applet-config.json';
 import { MENU_ITEMS, toMenuSeedRecord } from '../../../data/menu';
 import { generateTemporaryPassword } from '@/lib/domain/auth';
-import { getLocalDateKey } from '@/lib/domain/scheduling';
+import { getLocalDateKey } from '@/lib/domain/slots';
 import { auth, db } from '@/lib/firebase/client';
 import { ensureCanteenSettingsInitialized } from '@/lib/firebase/slotService';
 import type {

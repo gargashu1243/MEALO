@@ -168,3 +168,62 @@ export async function adminSaveRulesSettings(params: {
     handleFirestoreError(err, OperationType.WRITE, 'canteen_settings/default');
   }
 }
+
+export async function ensureCanteenSettingsInitialized(
+  actorUid: string
+): Promise<void> {
+  const settingsRef = doc(db, 'canteen_settings', 'default');
+  const queueRef = doc(db, 'queue_state', 'live');
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [settingsSnap, queueSnap] = await Promise.all([
+        tx.get(settingsRef),
+        tx.get(queueRef),
+      ]);
+
+      if (!settingsSnap.exists()) {
+        tx.set(settingsRef, {
+          id: 'default',
+          slotIntervalMinutes: 10,
+          walkInReservePercent: 0,
+          readyExpiryMinutes: 20,
+          staffUndoSeconds: 30,
+          alertThreshold80: 0.8,
+          alertThreshold100: 1.0,
+          manualActiveLimit: DEFAULT_MANUAL_ACTIVE_LIMIT,
+          defaultSlotCapacity: DEFAULT_MANUAL_ACTIVE_LIMIT,
+          defaultBatchTimeMinutes: 8,
+          defaultCancelCutoffMinutes: 2,
+          refundPercent: 100,
+          shift1Start: '08:00',
+          shift1End: '14:00',
+          shift2Start: '14:00',
+          shift2End: '20:00',
+          emergencyOrdersPaused: false,
+          updatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (!queueSnap.exists()) {
+        const initial = resolveEffectiveQueueState(
+          null,
+          DEFAULT_MANUAL_ACTIVE_LIMIT
+        );
+        tx.set(queueRef, {
+          id: 'live',
+          activeOrderCount: initial.activeOrderCount,
+          totalPendingPrepMinutes: initial.totalPendingPrepMinutes,
+          pendingQtyByItem: initial.pendingQtyByItem,
+          queueStatus: 'ACCEPTING',
+          manualActiveLimit: DEFAULT_MANUAL_ACTIVE_LIMIT,
+          statusUpdatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'canteen_settings/default');
+  }
+}
