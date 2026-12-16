@@ -16,8 +16,9 @@ export function Navbar() {
   const t = useTranslations('nav');
   const router = useRouter();
   const { locale, toggleLocale, isDark, toggleTheme } = useAppPreferences();
-  const { profile, authReady, logout } = useFirebase();
+  const { user, profile, authReady, logout } = useFirebase();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const effectiveUid = profile?.uid || user?.uid || '';
 
   const menuHref =
     profile?.role === 'student'
@@ -117,8 +118,8 @@ export function Navbar() {
             <PWAInstallButton />
           </div>
 
-          {authReady && profile && (
-            <NotificationBell uid={profile.uid} role={profile.role} />
+          {authReady && profile && effectiveUid && profile.role && (
+            <NotificationBell uid={effectiveUid} role={profile.role} />
           )}
 
           {authReady && profile ? (

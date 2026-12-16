@@ -94,6 +94,11 @@ export function NotificationBell({
   const reminderSentRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    if (!uid || !role) {
+      setNotifications([]);
+      return;
+    }
+
     initialLoadedRef.current = false;
     seenIdsRef.current.clear();
 
@@ -155,7 +160,7 @@ export function NotificationBell({
 
   // Background 10-minute pickup reminder watcher while student is signed in anywhere
   useEffect(() => {
-    if (role !== 'student') {
+    if (!uid || role !== 'student') {
       setStudentOrders([]);
       return;
     }
@@ -164,7 +169,7 @@ export function NotificationBell({
   }, [uid, role]);
 
   useEffect(() => {
-    if (role !== 'student' || studentOrders.length === 0) return;
+    if (!uid || role !== 'student' || studentOrders.length === 0) return;
 
     const evaluateReminders = () => {
       const now = Date.now();
@@ -208,12 +213,16 @@ export function NotificationBell({
 
   const unreadCount = useMemo(
     () =>
-      notifications.filter((n) => isNotificationUnreadForUser(n, uid)).length,
+      uid
+        ? notifications.filter((n) => isNotificationUnreadForUser(n, uid)).length
+        : 0,
     [notifications, uid]
   );
 
   const handleOpenNotification = async (notif: NotificationDoc) => {
-    await markNotificationRead(notif, uid);
+    if (uid) {
+      await markNotificationRead(notif, uid);
+    }
     if (notif.linkPath) {
       setOpen(false);
       router.push(notif.linkPath);

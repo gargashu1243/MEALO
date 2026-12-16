@@ -11,6 +11,7 @@ import {
   isAccountRejected,
   isRouteAllowedForRole,
   isRouteStatusAuthorized,
+  normalizeUserProfile,
   resolveLoginEmail,
   validateSelfRegistration,
   validateStaffProvision,
@@ -84,7 +85,9 @@ test('role home routing, approval status helpers, and route access enforcement i
   assert.equal(isRouteAllowedForRole(null, '/student'), false);
 
   assert.equal(isAccountApproved('approved'), true);
+  assert.equal(isAccountApproved('ACTIVE'), true);
   assert.equal(isAccountPending('pending'), true);
+  assert.equal(isAccountPending('PENDING'), true);
   assert.equal(isAccountRejected('rejected'), true);
   assert.equal(isAccountBlocked('blocked'), true);
 
@@ -93,6 +96,8 @@ test('role home routing, approval status helpers, and route access enforcement i
   assert.equal(isRouteStatusAuthorized('collector', 'pending', '/collector'), false);
   assert.equal(isRouteStatusAuthorized('collector', 'approved', '/collector'), true);
   assert.equal(isRouteStatusAuthorized('student', 'approved', '/student'), true);
+  assert.equal(isRouteStatusAuthorized('student', 'ACTIVE', '/student'), true);
+  assert.equal(isRouteStatusAuthorized('admin', 'ACTIVE', '/admin'), true);
   assert.equal(isRouteStatusAuthorized('student', 'blocked', '/student'), false);
 });
 
@@ -186,4 +191,31 @@ test('validateStaffProvision validates staff/collector creation fields', () => {
   assert.ok(bad.errors.departmentOrZone);
   assert.ok(bad.errors.email);
   assert.ok(bad.errors.tempPassword);
+});
+
+test('normalizeUserProfile hydrates partial manually created admin documents with uid and safe defaults', () => {
+  const adminProfile = normalizeUserProfile(
+    { role: 'admin', status: 'approved' },
+    'admin-uid-123',
+    {
+      uid: 'admin-uid-123',
+      email: 'admin@college.edu',
+      displayName: null,
+    }
+  );
+
+  assert.equal(adminProfile.uid, 'admin-uid-123');
+  assert.equal(adminProfile.role, 'admin');
+  assert.equal(adminProfile.status, 'approved');
+  assert.equal(adminProfile.email, 'admin@college.edu');
+  assert.equal(adminProfile.displayName, 'Campus Admin');
+  assert.equal(adminProfile.preferredLang, 'en');
+
+  const directoryFallback = normalizeUserProfile(
+    { role: 'admin', status: 'approved' },
+    'dir-admin-1'
+  );
+  assert.equal(directoryFallback.uid, 'dir-admin-1');
+  assert.equal(directoryFallback.displayName, 'Campus Admin');
+  assert.equal(directoryFallback.preferredLang, 'en');
 });

@@ -1,6 +1,7 @@
 import type {
   AccountStatus,
   SelfRegistrationRole,
+  UserDoc,
   UserRole,
 } from '@/types/firestore';
 
@@ -75,6 +76,54 @@ export function formatAccountStatusLabel(status?: string | null): string {
   if (isAccountRejected(status)) return 'Rejected';
   if (isAccountBlocked(status)) return 'Blocked';
   return status || 'Unknown';
+}
+
+export function normalizeUserProfile(
+  raw: Partial<UserDoc> | Record<string, unknown>,
+  docId: string,
+  authFallback?: {
+    uid?: string;
+    displayName?: string | null;
+    email?: string | null;
+  }
+): UserDoc {
+  const data = raw as Partial<UserDoc>;
+  const uid =
+    (typeof data.uid === 'string' && data.uid.trim()) ||
+    docId.trim() ||
+    (authFallback?.uid?.trim() ?? '');
+  const email =
+    (typeof data.email === 'string' && data.email.trim()) ||
+    authFallback?.email?.trim() ||
+    undefined;
+  const role: UserRole =
+    data.role === 'admin' ||
+    data.role === 'staff' ||
+    data.role === 'collector' ||
+    data.role === 'student'
+      ? data.role
+      : 'student';
+  const fallbackName =
+    role === 'admin' ? 'Campus Admin' : email?.split('@')[0] || 'Mealo User';
+  const displayName =
+    (typeof data.displayName === 'string' && data.displayName.trim()) ||
+    authFallback?.displayName?.trim() ||
+    fallbackName;
+  const status: AccountStatus =
+    typeof data.status === 'string' && data.status.trim()
+      ? (data.status as AccountStatus)
+      : 'pending';
+  const preferredLang: 'en' | 'hi' = data.preferredLang === 'hi' ? 'hi' : 'en';
+
+  return {
+    ...(data as UserDoc),
+    uid,
+    role,
+    displayName,
+    ...(email ? { email } : {}),
+    status,
+    preferredLang,
+  };
 }
 
 export function getRoleHomePath(role: UserRole): string {

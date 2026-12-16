@@ -8,6 +8,8 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock3,
+  Eye,
+  EyeOff,
   KeyRound,
   Leaf,
   Loader2,
@@ -90,13 +92,29 @@ function sanitizeRedirectPath(
     : getRoleHomePath(role);
 }
 
+function extractReadableError(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // ignore non-JSON
+    }
+  }
+  return raw;
+}
+
 function mapLoginError(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'code' in err) {
     const code = String((err as { code?: unknown }).code ?? '');
     if (
       code === 'auth/invalid-credential' ||
       code === 'auth/wrong-password' ||
-      code === 'auth/user-not-found'
+      code === 'auth/user-not-found' ||
+      code === 'auth/invalid-email'
     ) {
       return 'Invalid credentials. Check your ID/email and password.';
     }
@@ -110,7 +128,9 @@ function mapLoginError(err: unknown): string {
       return 'Google sign-in popup was closed before completing.';
     }
   }
-  return err instanceof Error ? err.message : 'Unable to sign in.';
+  return err instanceof Error
+    ? extractReadableError(err.message)
+    : 'Unable to sign in.';
 }
 
 function LoginContent() {
@@ -128,6 +148,7 @@ function LoginContent() {
   );
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -145,12 +166,19 @@ function LoginContent() {
   const activeRoleMeta =
     ROLES.find((r) => r.id === selectedRole) ?? ROLES[0];
 
+  const isGooglePendingOnboarding = Boolean(
+    authReady &&
+      user &&
+      !profile &&
+      user.providerData.some((p) => p.providerId === 'google.com')
+  );
+
   useEffect(() => {
-    if (authReady && profile) {
+    if (authReady && profile && !busy) {
       const target = sanitizeRedirectPath(redirectParam, profile.role);
       router.replace(target);
     }
-  }, [authReady, profile, redirectParam, router]);
+  }, [authReady, profile, busy, redirectParam, router]);
 
   const handleCredentialSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -338,16 +366,16 @@ function LoginContent() {
               </div>
             </div>
 
-            {authReady && user && !profile ? (
+            {isGooglePendingOnboarding && (
               <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-[#FF8A3D]/35 bg-[#FF8A3D]/10 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#2F9E44]" />
                   <div>
                     <p className="text-sm font-semibold">
-                      Signed in as {user.email}
+                      Google signed in as {user?.email}
                     </p>
                     <p className="text-xs text-[var(--mealo-muted)]">
-                      Finish registration to activate your Mealo account.
+                      Finish registration to activate your Mealo account, or sign out to use another account.
                     </p>
                   </div>
                 </div>
@@ -365,45 +393,65 @@ function LoginContent() {
                   </Button>
                 </div>
               </div>
-            ) : (
-              <form onSubmit={handleCredentialSignIn} className="mt-6 space-y-4">
-                {formError && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 rounded-2xl border border-[#EF4444]/30 bg-[#EF4444]/10 p-3.5 text-sm text-[#B91C1C] dark:text-[#FCA5A5]"
-                  >
-                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                    <span>{formError}</span>
-                  </div>
-                )}
+            )}
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="login-identifier">
-                    {activeRoleMeta.identifierLabel}
-                  </Label>
-                  <Input
-                    id="login-identifier"
-                    name="identifier"
-                    type="text"
-                    autoComplete="username"
-                    placeholder={activeRoleMeta.identifierPlaceholder}
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                  />
+            <form
+              onSubmit={handleCredentialSignIn}
+              noValidate
+              className="mt-6 space-y-4"
+            >
+              {formError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-2xl border border-[#EF4444]/30 bg-[#EF4444]/10 p-3.5 text-sm text-[#B91C1C] dark:text-[#FCA5A5]"
+                >
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span>{formError}</span>
                 </div>
+              )}
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="login-password">Password</Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="login-identifier">
+                  {activeRoleMeta.identifierLabel}
+                </Label>
+                <Input
+                  id="login-identifier"
+                  name="identifier"
+                  type="text"
+                  autoComplete="username"
+                  placeholder={activeRoleMeta.identifierPlaceholder}
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="login-password">Password</Label>
+                <div className="relative">
                   <Input
                     id="login-password"
                     name="password"
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    className="pr-11"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--mealo-muted)] hover:text-[var(--mealo-charcoal)]"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
                 </div>
+              </div>
 
                 <div className="flex flex-col gap-3 pt-1 sm:flex-row">
                   <Button
@@ -435,7 +483,6 @@ function LoginContent() {
                   )}
                 </div>
               </form>
-            )}
 
             <div className="mt-6 flex flex-col items-center justify-between gap-2 border-t border-[var(--mealo-border)] pt-4 text-sm text-[var(--mealo-muted)] sm:flex-row">
               <span>

@@ -8,6 +8,8 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock3,
+  Eye,
+  EyeOff,
   GraduationCap,
   Leaf,
   Loader2,
@@ -90,9 +92,22 @@ function extractAuthError(err: unknown): {
       };
     }
   }
+  const rawMessage =
+    err instanceof Error ? err.message : 'Unable to register right now.';
+  let cleanMessage = rawMessage;
+  if (rawMessage.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawMessage) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        cleanMessage = parsed.error.trim();
+      }
+    } catch {
+      // ignore non-JSON
+    }
+  }
   return {
     code: 'unknown',
-    message: err instanceof Error ? err.message : 'Unable to register right now.',
+    message: cleanMessage,
   };
 }
 
@@ -111,6 +126,7 @@ function RegisterContent() {
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formBanner, setFormBanner] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -120,20 +136,26 @@ function RegisterContent() {
     email: string;
   } | null>(null);
 
-  const isGooglePendingOnboarding = Boolean(user && !profile);
+  const isGooglePendingOnboarding = Boolean(
+    authReady &&
+      user &&
+      !profile &&
+      !submitting &&
+      user.providerData.some((p) => p.providerId === 'google.com')
+  );
 
   useEffect(() => {
-    if (authReady && profile) {
+    if (authReady && profile && !submitting) {
       router.replace(getRoleHomePath(profile.role));
     }
-  }, [authReady, profile, router]);
+  }, [authReady, profile, submitting, router]);
 
   useEffect(() => {
-    if (user && !profile) {
+    if (isGooglePendingOnboarding && user) {
       if (user.displayName && !name) setName(user.displayName);
       if (user.email && !email) setEmail(user.email);
     }
-  }, [user, profile, name, email]);
+  }, [isGooglePendingOnboarding, user, name, email]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -547,15 +569,32 @@ function RegisterContent() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <Label htmlFor="reg-password">Password</Label>
-                      <Input
-                        id="reg-password"
-                        name="password"
-                        type="password"
-                        placeholder="Minimum 8 characters"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        aria-invalid={Boolean(fieldErrors.password)}
-                      />
+                      <div className="relative">
+                        <Input
+                          id="reg-password"
+                          name="password"
+                          type={showPassword ? 'text' : 'password'}
+                          placeholder="Minimum 8 characters"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          aria-invalid={Boolean(fieldErrors.password)}
+                          className="pr-11"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={
+                            showPassword ? 'Hide password' : 'Show password'
+                          }
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--mealo-muted)] hover:text-[var(--mealo-charcoal)]"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
                       {fieldErrors.password && (
                         <p className="text-xs font-medium text-[#EF4444]">
                           {fieldErrors.password}
@@ -570,7 +609,7 @@ function RegisterContent() {
                       <Input
                         id="reg-confirm-password"
                         name="confirmPassword"
-                        type="password"
+                        type={showPassword ? 'text' : 'password'}
                         placeholder="Re-enter password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}

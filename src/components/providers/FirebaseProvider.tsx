@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -21,10 +22,12 @@ import {
   isAccountBlocked,
   isAccountPending,
   isAccountRejected,
+  normalizeUserProfile,
   PENDING_APPROVAL_MESSAGE,
 } from '@/lib/domain/auth';
 import {
   clearServerSessionCookie,
+  isRegistrationInProgress,
   syncServerSessionCookie,
 } from '@/lib/firebase/authService';
 import type { UserDoc, UserRole } from '@/types/firestore';
@@ -61,28 +64,51 @@ export function FirebaseProvider({
   const [authReady, setAuthReady] = useState(false);
   const [isBlocked, setIsBlocked] = useState(false);
   const [accountGate, setAccountGate] = useState<AccountGateState>(null);
+  const inFlightSyncRef = useRef<
+    Map<string, Promise<{ profile: UserDoc | null; gate: AccountGateState }>>
+  >(new Map());
 
   const loadAndSyncProfile = useCallback(
     async (
       nextUser: FirebaseUser
     ): Promise<{ profile: UserDoc | null; gate: AccountGateState }> => {
-      const userPath = `users/${nextUser.uid}`;
-      let loadedProfile: UserDoc | null = null;
-
-      try {
-        const snap = await getDoc(doc(db, 'users', nextUser.uid));
-        if (snap.exists()) {
-          loadedProfile = snap.data() as UserDoc;
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (!message.includes('Missing or insufficient permissions')) {
-          handleFirestoreError(err, OperationType.GET, userPath);
-        }
-        loadedProfile = null;
+      const existingPromise = inFlightSyncRef.current.get(nextUser.uid);
+      if (existingPromise) {
+        return existingPromise;
       }
 
-      if (loadedProfile) {
+      const task = (async (): Promise<{
+        profile: UserDoc | null;
+        gate: AccountGateState;
+      }> => {
+        const userPath = `users/${nextUser.uid}`;
+        let loadedProfile: UserDoc | null = null;
+
+        try {
+          const snap = await getDoc(doc(db, 'users', nextUser.uid));
+          if (snap.exists()) {
+            loadedProfile = normalizeUserProfile(snap.data(), snap.id, {
+              uid: nextUser.uid,
+              displayName: nextUser.displayName,
+              email: nextUser.email,
+            });
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (!message.includes('Missing or insufficient permissions')) {
+            handleFirestoreError(err, OperationType.GET, userPath);
+          }
+          loadedProfile = null;
+        }
+
+        if (!loadedProfile) {
+          setIsBlocked(false);
+          setAccountGate(null);
+          setProfile(null);
+          await clearServerSessionCookie().catch(() => undefined);
+          return { profile: null, gate: null };
+        }
+
         if (isAccountBlocked(loadedProfile.status)) {
           const gate: AccountGateState = { kind: 'blocked' };
           setIsBlocked(true);
@@ -127,31 +153,81 @@ export function FirebaseProvider({
           await signOut(auth).catch(() => undefined);
           return { profile: null, gate };
         }
+
+        // Sync verified HttpOnly __session cookie BEFORE setting profile so
+        // protected route redirects never hit Next.js middleware without a cookie.
+        const synced = await syncServerSessionCookie(nextUser);
+        if (!synced.authenticated) {
+          if (synced.blocked) {
+            const gate: AccountGateState = { kind: 'blocked' };
+            setIsBlocked(true);
+            setAccountGate(gate);
+            setProfile(null);
+            setUser(null);
+            await signOut(auth).catch(() => undefined);
+            return { profile: null, gate };
+          }
+          if (synced.rejected) {
+            const gate: AccountGateState = {
+              kind: 'rejected',
+              reason: synced.rejectionReason,
+            };
+            setIsBlocked(false);
+            setAccountGate(gate);
+            setProfile(null);
+            setUser(null);
+            await signOut(auth).catch(() => undefined);
+            return { profile: null, gate };
+          }
+          if (synced.pending) {
+            const gate: AccountGateState = { kind: 'pending' };
+            setIsBlocked(false);
+            setAccountGate(gate);
+            setProfile(null);
+            setUser(null);
+            await signOut(auth).catch(() => undefined);
+            return { profile: null, gate };
+          }
+          setProfile(null);
+          return { profile: null, gate: null };
+        }
+
+        setIsBlocked(false);
+        setAccountGate(null);
+        setUser(nextUser);
+        setProfile(loadedProfile);
+        return { profile: loadedProfile, gate: null };
+      })();
+
+      inFlightSyncRef.current.set(nextUser.uid, task);
+      try {
+        return await task;
+      } finally {
+        inFlightSyncRef.current.delete(nextUser.uid);
       }
-
-      setIsBlocked(false);
-      setAccountGate(null);
-      setProfile(loadedProfile);
-
-      if (loadedProfile) {
-        await syncServerSessionCookie(nextUser).catch(() => undefined);
-      }
-
-      return { profile: loadedProfile, gate: null };
     },
     []
   );
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      if (nextUser) {
-        setUser(nextUser);
-        await loadAndSyncProfile(nextUser);
-      } else {
-        setUser(null);
+      try {
+        if (nextUser) {
+          if (isRegistrationInProgress()) {
+            return;
+          }
+          setUser(nextUser);
+          await loadAndSyncProfile(nextUser);
+        } else {
+          setUser(null);
+          setProfile(null);
+        }
+      } catch (err) {
+        console.error('[Mealo][Auth] Failed to initialize session:', err);
         setProfile(null);
+      } finally {
+        setAuthReady(true);
       }
-      setAuthReady(true);
     });
     return () => unsubscribe();
   }, [loadAndSyncProfile]);

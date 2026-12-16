@@ -58,6 +58,10 @@ export function subscribeStudentWallet(
   onData: (wallet: WalletDoc | null) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData(null);
+    return () => {};
+  }
   const walletRef = doc(db, 'wallets', uid);
   return onSnapshot(
     walletRef,
@@ -76,6 +80,10 @@ export function subscribeWalletTransactions(
   onData: (txs: WalletTransactionDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'wallet_transactions'),
     where('userId', '==', uid),
@@ -103,6 +111,10 @@ export function subscribeStudentPayments(
   onData: (payments: PaymentDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'payments'),
     where('userId', '==', uid),
@@ -152,6 +164,10 @@ export function subscribeStudentRefunds(
   onData: (refunds: RefundDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'refunds'),
     where('userId', '==', uid),
@@ -201,6 +217,10 @@ export function subscribeStudentCancellationRequests(
   onData: (reqs: CancellationRequestDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'cancellation_requests'),
     where('userId', '==', uid),

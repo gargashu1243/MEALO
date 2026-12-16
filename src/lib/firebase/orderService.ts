@@ -78,6 +78,10 @@ export function subscribeStudentOrders(
   onData: (orders: OrderDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
   const ordersQuery = query(
     collection(db, 'orders'),
     where('userId', '==', uid),
@@ -105,6 +109,10 @@ export function subscribeStudentPaymentHolds(
   onData: (holds: PaymentHoldDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
   const holdsQuery = query(
     collection(db, 'payment_holds'),
     where('userId', '==', uid),

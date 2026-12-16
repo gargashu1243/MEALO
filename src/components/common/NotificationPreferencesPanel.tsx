@@ -87,6 +87,11 @@ export function NotificationPreferencesPanel({
         setPushPermission(Notification.permission);
       }
     });
+    if (!uid) {
+      return () => {
+        active = false;
+      };
+    }
     const unsub = subscribeNotificationPreferences(uid, (prefs) => {
       setEnabledEvents(enforceMandatoryPreferences(prefs.enabledEvents));
       setPushEnabled(prefs.pushEnabled);
@@ -98,6 +103,7 @@ export function NotificationPreferencesPanel({
   }, [uid]);
 
   const handleToggleEvent = async (evt: NotificationEventType) => {
+    if (!uid) return;
     if (isMandatoryNotificationEvent(evt)) {
       toast.info(
         isHi
@@ -128,6 +134,7 @@ export function NotificationPreferencesPanel({
   };
 
   const handleEnablePush = async () => {
+    if (!uid) return;
     setEnablingPush(true);
     try {
       const res = await registerUserFcmPush(uid);

@@ -344,6 +344,11 @@ export function subscribeNotificationsForUser(
   onData: (notifications: NotificationDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid || !role) {
+    onData([]);
+    return () => {};
+  }
+
   let personalRows: NotificationDoc[] = [];
   let roleRows: NotificationDoc[] = [];
   let adminExtraRows: NotificationDoc[] = [];
@@ -495,6 +500,9 @@ export function subscribeNotificationPreferences(
   onData: (prefs: NotificationPreferencesDoc) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  if (!uid) {
+    return () => {};
+  }
   const ref = doc(db, 'notification_preferences', uid);
   return onSnapshot(
     ref,
@@ -527,6 +535,9 @@ export async function saveNotificationPreferences(params: {
   pushEnabled: boolean;
 }): Promise<NotificationEnabledMap> {
   const { uid, enabledEvents, pushEnabled } = params;
+  if (!uid) {
+    throw new Error('User ID is required.');
+  }
   const sanitized = enforceMandatoryPreferences(enabledEvents);
   const ref = doc(db, 'notification_preferences', uid);
   try {

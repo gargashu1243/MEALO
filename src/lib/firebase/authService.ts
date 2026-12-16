@@ -30,6 +30,7 @@ import {
   generateSequentialRoleCode,
   generateTemporaryPassword,
   getRoleHomePath,
+  normalizeUserProfile,
   PENDING_APPROVAL_MESSAGE,
   resolveLoginEmail,
   validateSelfRegistration,
@@ -53,6 +54,23 @@ function createRandomId(prefix: string): string {
     ''
   );
   return `${prefix}-${hex}`;
+}
+
+let registrationInProgress = false;
+
+export function isRegistrationInProgress(): boolean {
+  return registrationInProgress;
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = String((err as { code?: unknown }).code ?? '');
+    if (code === 'permission-denied' || code.endsWith('/permission-denied')) {
+      return true;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.toLowerCase().includes('missing or insufficient permissions');
 }
 
 function getSecondaryAuth() {
@@ -103,7 +121,10 @@ export async function syncServerSessionCookie(user: FirebaseUser): Promise<{
     return { authenticated: false, needsRegistration: true };
   }
   if (!res.ok) {
-    throw new Error('Failed to synchronize verified session');
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(
+      errBody.error || `Failed to synchronize verified session (${res.status})`
+    );
   }
   const data = (await res.json()) as {
     authenticated: boolean;
@@ -158,49 +179,140 @@ export async function registerAccount(params: {
   const cleanDeptOrZone = (params.departmentOrZone ?? '').trim();
 
   let firebaseUser = params.existingUser ?? null;
+  let createdFreshAuthUser = false;
+  registrationInProgress = true;
 
-  if (!firebaseUser) {
-    if (!params.password) {
-      throw new Error('Password is required for email registration.');
+  try {
+    if (!firebaseUser) {
+      if (!params.password) {
+        throw new Error('Password is required for email registration.');
+      }
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        cleanEmail,
+        params.password
+      );
+      firebaseUser = cred.user;
+      createdFreshAuthUser = true;
+      await updateProfile(firebaseUser, { displayName: cleanName });
     }
-    const cred = await createUserWithEmailAndPassword(
-      auth,
-      cleanEmail,
-      params.password
-    );
-    firebaseUser = cred.user;
-    await updateProfile(firebaseUser, { displayName: cleanName });
-  }
 
-  const uid = firebaseUser.uid;
-  const resolvedEmail = firebaseUser.email?.toLowerCase() || cleanEmail;
-  const batch = writeBatch(db);
+    const uid = firebaseUser.uid;
+    const resolvedEmail = firebaseUser.email?.toLowerCase() || cleanEmail;
 
-  if (params.role === 'student') {
+    if (params.role === 'student') {
+      const writeStudentBatch = async (legacyCompatible: boolean) => {
+        const batch = writeBatch(db);
+        if (legacyCompatible) {
+          batch.set(doc(db, 'users', uid), {
+            uid,
+            role: 'student',
+            displayName: cleanName,
+            status: 'ACTIVE',
+            preferredLang: params.preferredLang,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'students', uid), {
+            uid,
+            name: cleanName,
+            collegeId: cleanCollegeId,
+            email: resolvedEmail,
+            shift: params.shift,
+            phone: cleanPhone,
+            status: 'ACTIVE',
+            ecoPoints: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(doc(db, 'users', uid), {
+            uid,
+            role: 'student',
+            requestedRole: 'student',
+            displayName: cleanName,
+            email: resolvedEmail,
+            phone: cleanPhone,
+            status: 'approved',
+            preferredLang: params.preferredLang,
+            collegeId: cleanCollegeId,
+            shift: params.shift,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'students', uid), {
+            uid,
+            name: cleanName,
+            collegeId: cleanCollegeId,
+            email: resolvedEmail,
+            shift: params.shift,
+            phone: cleanPhone,
+            status: 'approved',
+            ecoPoints: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        batch.set(doc(db, 'users', uid, 'private', 'profile'), {
+          uid,
+          email: resolvedEmail,
+          collegeId: cleanCollegeId,
+          phone: cleanPhone,
+          fcmTokens: [],
+          updatedAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+      };
+
+      try {
+        await writeStudentBatch(false);
+      } catch (err) {
+        if (isPermissionDeniedError(err)) {
+          try {
+            await writeStudentBatch(true);
+          } catch (fallbackErr) {
+            if (createdFreshAuthUser) {
+              await firebaseUser.delete().catch(() => undefined);
+              await signOut(auth).catch(() => undefined);
+            }
+            handleFirestoreError(
+              fallbackErr,
+              OperationType.WRITE,
+              `students/${uid}`
+            );
+          }
+        } else {
+          if (createdFreshAuthUser) {
+            await firebaseUser.delete().catch(() => undefined);
+            await signOut(auth).catch(() => undefined);
+          }
+          handleFirestoreError(err, OperationType.WRITE, `students/${uid}`);
+        }
+      }
+
+      const synced = await syncServerSessionCookie(firebaseUser);
+      if (!synced.authenticated) {
+        throw new Error(synced.error || 'Unable to activate student session.');
+      }
+
+      return { uid, role: 'student', status: 'approved' };
+    }
+
+    // Staff or Eco Collector: created as 'pending' and cannot log in until approved by Admin
+    const batch = writeBatch(db);
     batch.set(doc(db, 'users', uid), {
       uid,
-      role: 'student',
-      requestedRole: 'student',
+      role: params.role,
+      requestedRole: params.role,
       displayName: cleanName,
       email: resolvedEmail,
       phone: cleanPhone,
-      status: 'approved',
+      status: 'pending',
       preferredLang: params.preferredLang,
-      collegeId: cleanCollegeId,
+      department: cleanDeptOrZone,
       shift: params.shift,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'students', uid), {
-      uid,
-      name: cleanName,
-      collegeId: cleanCollegeId,
-      email: resolvedEmail,
-      shift: params.shift,
-      phone: cleanPhone,
-      status: 'approved',
-      ecoPoints: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -208,7 +320,6 @@ export async function registerAccount(params: {
     batch.set(doc(db, 'users', uid, 'private', 'profile'), {
       uid,
       email: resolvedEmail,
-      collegeId: cleanCollegeId,
       phone: cleanPhone,
       fcmTokens: [],
       updatedAt: serverTimestamp(),
@@ -217,51 +328,25 @@ export async function registerAccount(params: {
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `students/${uid}`);
+      if (createdFreshAuthUser) {
+        await firebaseUser.delete().catch(() => undefined);
+        await signOut(auth).catch(() => undefined);
+      }
+      if (isPermissionDeniedError(err)) {
+        throw new Error(
+          'Pending Staff/Collector self-registration requires deploying the updated Firestore rules (firebase deploy --only firestore:rules), or an Admin can create your account from /admin.'
+        );
+      }
+      handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
     }
 
-    const synced = await syncServerSessionCookie(firebaseUser);
-    if (!synced.authenticated) {
-      throw new Error('Unable to activate student session.');
-    }
+    await clearServerSessionCookie().catch(() => undefined);
+    await signOut(auth).catch(() => undefined);
 
-    return { uid, role: 'student', status: 'approved' };
+    return { uid, role: params.role, status: 'pending' };
+  } finally {
+    registrationInProgress = false;
   }
-
-  // Staff or Eco Collector: created as 'pending' and cannot log in until approved by Admin
-  batch.set(doc(db, 'users', uid), {
-    uid,
-    role: params.role,
-    requestedRole: params.role,
-    displayName: cleanName,
-    email: resolvedEmail,
-    phone: cleanPhone,
-    status: 'pending',
-    preferredLang: params.preferredLang,
-    department: cleanDeptOrZone,
-    shift: params.shift,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'users', uid, 'private', 'profile'), {
-    uid,
-    email: resolvedEmail,
-    phone: cleanPhone,
-    fcmTokens: [],
-    updatedAt: serverTimestamp(),
-  });
-
-  try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
-  }
-
-  await clearServerSessionCookie().catch(() => undefined);
-  await signOut(auth).catch(() => undefined);
-
-  return { uid, role: params.role, status: 'pending' };
 }
 
 export async function signInWithIdentifierAndPassword(params: {
@@ -743,7 +828,7 @@ export async function fetchAdminDirectory(): Promise<{
       ]);
 
     return {
-      users: usersSnap.docs.map((d) => d.data() as UserDoc),
+      users: usersSnap.docs.map((d) => normalizeUserProfile(d.data(), d.id)),
       students: studentsSnap.docs.map((d) => d.data() as StudentDoc),
       staff: staffSnap.docs.map((d) => d.data() as StaffDoc),
       collectors: collectorsSnap.docs.map((d) => d.data() as CollectorDoc),

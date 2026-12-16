@@ -38,8 +38,22 @@ function getSessionSecret(): string {
 }
 
 function isHttpsRequest(req: NextRequest): boolean {
-  const proto = req.headers.get('x-forwarded-proto');
-  return proto === 'https' || req.nextUrl.protocol === 'https:';
+  const protoHeader = (req.headers.get('x-forwarded-proto') ?? '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const sslHeader = (req.headers.get('x-forwarded-ssl') ?? '')
+    .trim()
+    .toLowerCase();
+  const origin = req.headers.get('origin') ?? '';
+  const referer = req.headers.get('referer') ?? '';
+  return (
+    protoHeader === 'https' ||
+    sslHeader === 'on' ||
+    req.nextUrl.protocol === 'https:' ||
+    origin.startsWith('https://') ||
+    referer.startsWith('https://')
+  );
 }
 
 function buildCookieOptions(req: NextRequest, maxAge: number) {
