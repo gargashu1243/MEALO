@@ -62,7 +62,7 @@ async function resolveTargetUserIds(
   const snap = await db
     .collection('users')
     .where('role', '==', roleFilter)
-    .where('status', '==', 'ACTIVE')
+    .where('status', 'in', ['approved', 'ACTIVE'])
     .limit(200)
     .get();
 

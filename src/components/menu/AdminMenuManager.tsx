@@ -659,10 +659,10 @@ export function AdminMenuManager({ actor }: { actor: MenuActor }) {
                   }
                   className="min-h-[44px] w-full rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-surface)] px-3 text-sm"
                 >
-                  <option value="no">No pre-booking needed</option>
-                  <option value="optional">Pre-book optional</option>
-                  <option value="recommended">Pre-book recommended</option>
-                  <option value="required">Pre-book required</option>
+                  <option value="no">Instant counter item</option>
+                  <option value="optional">Made fresh to order</option>
+                  <option value="recommended">Popular · Order early</option>
+                  <option value="required">Advance booking only</option>
                 </select>
               </div>
 

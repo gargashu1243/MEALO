@@ -6,7 +6,7 @@ import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { StudentCheckout } from '@/components/student/StudentCheckout';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import { getRoleHomePath, isAccountApproved } from '@/lib/domain/auth';
 import type { CampusShiftNum } from '@/lib/domain/slots';
 import { fetchRoleProfile } from '@/lib/firebase/authService';
 import type { StudentDoc } from '@/types/firestore';
@@ -23,7 +23,7 @@ export default function StudentCartPage() {
       router.replace('/login?redirect=/student/cart');
       return;
     }
-    if (profile.role !== 'student') {
+    if (profile.role !== 'student' || !isAccountApproved(profile.status)) {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
       return;
     }
@@ -41,7 +41,7 @@ export default function StudentCartPage() {
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-        {!authReady || !user || !profile || profile.role !== 'student' || loadingStudent ? (
+        {!authReady || !user || !profile || profile.role !== 'student' || !isAccountApproved(profile.status) || loadingStudent ? (
           <div className="space-y-4">
             <Skeleton className="h-24 w-full" />
             <div className="grid gap-6 lg:grid-cols-12">

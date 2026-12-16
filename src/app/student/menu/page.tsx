@@ -8,7 +8,7 @@ import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { StudentMenuCatalog } from '@/components/menu/StudentMenuCatalog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import { getRoleHomePath, isAccountApproved } from '@/lib/domain/auth';
 
 export default function StudentMenuPage() {
   const router = useRouter();
@@ -20,7 +20,7 @@ export default function StudentMenuPage() {
       router.replace('/login?redirect=/student/menu');
       return;
     }
-    if (profile.role !== 'student') {
+    if (profile.role !== 'student' || !isAccountApproved(profile.status)) {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
     }
   }, [authReady, user, profile, router]);
@@ -29,7 +29,7 @@ export default function StudentMenuPage() {
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-        {!authReady || !profile || profile.role !== 'student' ? (
+        {!authReady || !profile || profile.role !== 'student' || !isAccountApproved(profile.status) ? (
           <div className="space-y-6">
             <Skeleton className="h-28 w-full" />
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

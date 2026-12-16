@@ -207,12 +207,12 @@ export function StaffQueueControls({
             </Button>
           </div>
 
-          {/* Kitchen-Wide Pre-Booking Delay Controls */}
+          {/* Kitchen-Wide Queue Delay Controls */}
           <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <AlarmClockPlus className="h-4 w-4 text-[#FF8A3D]" />
-                <span>Live Pre-Booking Kitchen Delay (Broadcast to Menu &amp; Checkout)</span>
+                <span>Live Kitchen Queue Delay (Broadcast to Menu &amp; Checkout)</span>
               </div>
               <span className="font-mono text-xs font-bold text-[#B45309] dark:text-[#FBBF24] tabular-nums">
                 Active: +{resolved.kitchenDelayMinutes} min

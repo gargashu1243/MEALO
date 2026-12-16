@@ -47,7 +47,7 @@ service cloud.firestore {
     function isActiveUser() {
       return isSignedIn()
         && userExists(request.auth.uid)
-        && getUserData(request.auth.uid).status == 'ACTIVE';
+        && getUserData(request.auth.uid).status in ['approved', 'ACTIVE'];
     }
 
     function hasRole(role) {
@@ -55,18 +55,25 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return (isVerifiedUser()
-        && request.auth.token.email == 'gargashu148@gmail.com')
+      return isSignedIn() && (
+        request.auth.token.admin == true
         || hasRole('admin')
-        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+      );
     }
 
     function isStaff() {
-      return hasRole('staff');
+      return isSignedIn()
+        && userExists(request.auth.uid)
+        && getUserData(request.auth.uid).role == 'staff'
+        && getUserData(request.auth.uid).status == 'approved';
     }
 
     function isCollector() {
-      return hasRole('collector');
+      return isSignedIn()
+        && userExists(request.auth.uid)
+        && getUserData(request.auth.uid).role == 'collector'
+        && getUserData(request.auth.uid).status == 'approved';
     }
 
     function isStudent() {
@@ -96,14 +103,19 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'role', 'displayName', 'status', 'preferredLang', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'role', 'displayName', 'status', 'preferredLang',
-          'staffCode', 'collectorCode', 'collegeId', 'shift', 'department',
-          'avatarUrl', 'ecoPoints', 'mustChangePassword', 'createdAt', 'updatedAt'
+          'uid', 'role', 'requestedRole', 'displayName', 'email', 'phone',
+          'status', 'preferredLang', 'staffCode', 'collectorCode', 'collegeId',
+          'shift', 'department', 'avatarUrl', 'ecoPoints', 'mustChangePassword',
+          'rejectionReason', 'approvedAt', 'approvedBy', 'rejectedAt', 'rejectedBy',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.role in ['student', 'staff', 'collector', 'admin']
+        && (!('requestedRole' in data) || data.requestedRole in ['student', 'staff', 'collector'])
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
-        && data.status in ['ACTIVE', 'BLOCKED', 'SUSPENDED', 'PENDING']
+        && isOptionalString(data, 'email', 254)
+        && isOptionalString(data, 'phone', 20)
+        && data.status in ['approved', 'pending', 'rejected', 'blocked', 'ACTIVE', 'BLOCKED', 'SUSPENDED', 'PENDING']
         && data.preferredLang in ['en', 'hi']
         && isOptionalString(data, 'staffCode', 32)
         && isOptionalString(data, 'collectorCode', 32)
@@ -113,6 +125,11 @@ service cloud.firestore {
         && isOptionalString(data, 'avatarUrl', 500)
         && isOptionalInt(data, 'ecoPoints', 0, 10000000)
         && isOptionalBool(data, 'mustChangePassword')
+        && isOptionalString(data, 'rejectionReason', 240)
+        && isOptionalTimestamp(data, 'approvedAt')
+        && (!('approvedBy' in data) || isValidId(data.approvedBy))
+        && isOptionalTimestamp(data, 'rejectedAt')
+        && (!('rejectedBy' in data) || isValidId(data.rejectedBy))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -146,7 +163,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
         && data.shift is int && (data.shift == 1 || data.shift == 2)
         && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20
-        && data.status in ['ACTIVE', 'BLOCKED']
+        && data.status in ['approved', 'blocked', 'ACTIVE', 'BLOCKED']
         && data.ecoPoints is int && data.ecoPoints >= 0 && data.ecoPoints <= 10000000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -158,16 +175,17 @@ service cloud.firestore {
           'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'staffId', 'name', 'email', 'department', 'shift',
+          'uid', 'staffId', 'name', 'email', 'phone', 'department', 'shift',
           'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.staffId is string && data.staffId.size() >= 3 && data.staffId.size() <= 32 && data.staffId.matches('^[A-Z0-9\\-]+$')
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && isOptionalString(data, 'phone', 20)
         && data.department is string && data.department.size() >= 2 && data.department.size() <= 64
         && data.shift is int && (data.shift == 1 || data.shift == 2)
-        && data.status in ['ACTIVE', 'BLOCKED']
+        && data.status in ['approved', 'blocked', 'ACTIVE', 'BLOCKED']
         && data.mustChangePassword is bool
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
@@ -180,16 +198,17 @@ service cloud.firestore {
           'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'collectorId', 'name', 'email', 'zone', 'shift',
+          'uid', 'collectorId', 'name', 'email', 'phone', 'zone', 'shift',
           'status', 'mustChangePassword', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.collectorId is string && data.collectorId.size() >= 3 && data.collectorId.size() <= 32 && data.collectorId.matches('^[A-Z0-9\\-]+$')
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && isOptionalString(data, 'phone', 20)
         && data.zone is string && data.zone.size() >= 2 && data.zone.size() <= 64
         && data.shift is int && (data.shift == 1 || data.shift == 2)
-        && data.status in ['ACTIVE', 'BLOCKED']
+        && data.status in ['approved', 'blocked', 'ACTIVE', 'BLOCKED']
         && data.mustChangePassword is bool
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
@@ -326,7 +345,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt', 'acceptedAt', 'preparingAt', 'readyAt',
           'pickedUpAt', 'expiresAt', 'cancelledAt', 'expiredAt',
           'previousStatus', 'undoDeadlineAt', 'lastStatusChangedBy',
-          'cancelledBy', 'cancelReason'
+          'cancelledBy', 'cancelReason', 'isDemo'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -382,7 +401,8 @@ service cloud.firestore {
         && isOptionalTimestamp(data, 'undoDeadlineAt')
         && (!('lastStatusChangedBy' in data) || isValidId(data.lastStatusChangedBy))
         && (!('cancelledBy' in data) || isValidId(data.cancelledBy))
-        && isOptionalString(data, 'cancelReason', 240);
+        && isOptionalString(data, 'cancelReason', 240)
+        && isOptionalBool(data, 'isDemo');
     }
 
     function orderImmutableFieldsUnchanged(inc, ext) {
@@ -406,7 +426,8 @@ service cloud.firestore {
         && sameOptionalField(inc, ext, 'slotId')
         && sameOptionalField(inc, ext, 'slotStartTime')
         && sameOptionalField(inc, ext, 'slotEndTime')
-        && sameOptionalField(inc, ext, 'kitchenStartTime');
+        && sameOptionalField(inc, ext, 'kitchenStartTime')
+        && sameOptionalField(inc, ext, 'isDemo');
     }
 
     function isValidForwardTransition(fromStatus, toStatus) {
@@ -433,7 +454,8 @@ service cloud.firestore {
       return val in [
         'PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKUP_REMINDER_10M',
         'PICKED_UP', 'CANCELLED_REFUND', 'ITEM_UNAVAILABLE', 'DELAY',
-        'WASTE_PICKUP', 'WASTE_RECEIVED', 'WEIGHT_MISMATCH'
+        'WASTE_PICKUP', 'WASTE_RECEIVED', 'WEIGHT_MISMATCH',
+        'ACCOUNT_APPROVED', 'ACCOUNT_REJECTED'
       ];
     }
 
@@ -446,7 +468,7 @@ service cloud.firestore {
           'id', 'eventId', 'eventType', 'targetRole', 'userId',
           'orderId', 'tokenNumber', 'status', 'linkPath',
           'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
-          'isRead', 'readByUids', 'readAt', 'createdAt'
+          'isRead', 'readByUids', 'readAt', 'isDemo', 'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.eventId)
@@ -468,6 +490,7 @@ service cloud.firestore {
           && (data.readByUids.size() == 0 || isValidId(data.readByUids[0]))
         ))
         && isOptionalTimestamp(data, 'readAt')
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp;
     }
 
@@ -482,7 +505,7 @@ service cloud.firestore {
           'orderId', 'tokenNumber', 'linkPath',
           'titleEn', 'titleHi', 'bodyEn', 'bodyHi',
           'deliveryStatus', 'retryCount', 'maxRetries', 'attemptLogs',
-          'lastError', 'nextRetryAt', 'createdBy', 'createdAt', 'updatedAt'
+          'lastError', 'nextRetryAt', 'createdBy', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.dedupeKey is string && data.dedupeKey.size() >= 2 && data.dedupeKey.size() <= 160
@@ -507,6 +530,7 @@ service cloud.firestore {
         && isOptionalString(data, 'lastError', 240)
         && isOptionalTimestamp(data, 'nextRetryAt')
         && isValidId(data.createdBy)
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -545,7 +569,8 @@ service cloud.firestore {
         && data.enabledEvents.keys().hasOnly([
           'PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKUP_REMINDER_10M',
           'PICKED_UP', 'CANCELLED_REFUND', 'ITEM_UNAVAILABLE', 'DELAY',
-          'WASTE_PICKUP', 'WASTE_RECEIVED', 'WEIGHT_MISMATCH'
+          'WASTE_PICKUP', 'WASTE_RECEIVED', 'WEIGHT_MISMATCH',
+          'ACCOUNT_APPROVED', 'ACCOUNT_REJECTED'
         ])
         && data.enabledEvents.READY == true
         && data.enabledEvents.CANCELLED_REFUND == true
@@ -555,13 +580,14 @@ service cloud.firestore {
 
     function isValidCounterDisplay(data) {
       return data.keys().hasAll(['orderId', 'tokenNumber', 'mode', 'status', 'readyAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderId', 'tokenNumber', 'mode', 'status', 'readyAt', 'expiresAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'tokenNumber', 'mode', 'status', 'readyAt', 'expiresAt', 'isDemo', 'updatedAt'])
         && isValidId(data.orderId)
         && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24
         && data.mode in ['INSTANT', 'ADVANCE', 'PRE_ORDER']
         && data.status in ['READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED']
         && data.readyAt is timestamp
         && isOptionalTimestamp(data, 'expiresAt')
+        && isOptionalBool(data, 'isDemo')
         && data.updatedAt is timestamp;
     }
 
@@ -575,7 +601,7 @@ service cloud.firestore {
           'wastewaterLitres', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
           'compostProducedKg', 'destination', 'binTankCode',
           'co2SavedKg', 'reason', 'notes', 'loggedBy',
-          'loggedByName', 'loggedByRole', 'createdAt', 'updatedAt'
+          'loggedByName', 'loggedByRole', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -595,6 +621,7 @@ service cloud.firestore {
         && isValidId(data.loggedBy)
         && isOptionalString(data, 'loggedByName', 80)
         && (!('loggedByRole' in data) || data.loggedByRole in ['student', 'staff', 'collector', 'admin'])
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -613,7 +640,7 @@ service cloud.firestore {
           'collectedFoodWasteKg', 'collectedWastewaterLitres',
           'compostProducedKg', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
           'weightVarianceKg', 'weightVariancePercent', 'weightMismatchFlag',
-          'receivedAt', 'collectedAt', 'createdAt', 'updatedAt'
+          'receivedAt', 'collectedAt', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -644,6 +671,7 @@ service cloud.firestore {
         && isOptionalBool(data, 'weightMismatchFlag')
         && isOptionalTimestamp(data, 'receivedAt')
         && isOptionalTimestamp(data, 'collectedAt')
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -657,7 +685,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'date', 'totalWasteKg', 'compostProducedKg', 'vermicompostKg', 'gardenMulchKg',
           'wastewaterCollectedLitres', 'wastewaterTreatedLitres', 'wastewaterReusedLitres',
-          'surplusDonatedKg', 'co2SavedKg', 'totalOrdersCompleted', 'zeroWasteBonusCount', 'updatedAt'
+          'surplusDonatedKg', 'co2SavedKg', 'totalOrdersCompleted', 'zeroWasteBonusCount', 'isDemo', 'updatedAt'
         ])
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && (data.totalWasteKg is int || data.totalWasteKg is float) && data.totalWasteKg >= 0 && data.totalWasteKg <= 1000000
@@ -671,6 +699,7 @@ service cloud.firestore {
         && (data.co2SavedKg is int || data.co2SavedKg is float) && data.co2SavedKg >= 0 && data.co2SavedKg <= 1000000
         && data.totalOrdersCompleted is int && data.totalOrdersCompleted >= 0 && data.totalOrdersCompleted <= 10000000
         && data.zeroWasteBonusCount is int && data.zeroWasteBonusCount >= 0 && data.zeroWasteBonusCount <= 10000000
+        && isOptionalBool(data, 'isDemo')
         && data.updatedAt is timestamp;
     }
 
@@ -681,8 +710,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'actorId', 'actorName', 'actorRole', 'action',
-          'targetCollection', 'targetId', 'summary',
-          'beforeStatus', 'afterStatus', 'oldValue', 'newValue', 'createdAt'
+          'targetCollection', 'targetId', 'summary', 'reason',
+          'beforeStatus', 'afterStatus', 'oldValue', 'newValue', 'isDemo', 'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.actorId)
@@ -694,6 +723,7 @@ service cloud.firestore {
           'ITEM_DELETED', 'ITEM_AVAILABILITY_CHANGED', 'SLOT_OPENED_CLOSED',
           'WALKIN_RECORDED', 'STAFF_INVITE_CREATED', 'STAFF_INVITE_CLAIMED',
           'STAFF_ACCOUNT_CREATED', 'COLLECTOR_ACCOUNT_CREATED',
+          'ACCOUNT_APPROVED', 'ACCOUNT_REJECTED',
           'STUDENT_REGISTERED', 'USER_STATUS_CHANGED', 'WASTE_LOGGED',
           'WASTE_PICKUP_REQUESTED', 'WASTE_PICKUP_COLLECTED', 'WEIGHT_MISMATCH_FLAGGED',
           'NOTIFICATION_TEMPLATE_UPDATED', 'NOTIFICATION_EVENT_EMITTED',
@@ -707,10 +737,12 @@ service cloud.firestore {
         && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 64
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
         && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 400
+        && isOptionalString(data, 'reason', 240)
         && isOptionalString(data, 'beforeStatus', 64)
         && isOptionalString(data, 'afterStatus', 64)
         && isOptionalString(data, 'oldValue', 400)
         && isOptionalString(data, 'newValue', 400)
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp;
     }
 
@@ -902,7 +934,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'type', 'amount', 'balanceAfter', 'referenceId',
-          'description', 'createdAt'
+          'description', 'isDemo', 'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -911,6 +943,7 @@ service cloud.firestore {
         && (data.balanceAfter is int || data.balanceAfter is float) && data.balanceAfter >= 0 && data.balanceAfter <= 100000
         && isValidId(data.referenceId)
         && data.description is string && data.description.size() >= 2 && data.description.size() <= 240
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp;
     }
 
@@ -922,7 +955,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'userId', 'userName', 'purpose', 'method', 'status', 'amount',
           'orderId', 'tokenNumber', 'gatewayOrderId', 'gatewayPaymentId',
-          'createdAt', 'updatedAt'
+          'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -935,6 +968,7 @@ service cloud.firestore {
         && isOptionalString(data, 'tokenNumber', 24)
         && isOptionalString(data, 'gatewayOrderId', 128)
         && isOptionalString(data, 'gatewayPaymentId', 128)
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -948,7 +982,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
           'paymentId', 'originalMethod', 'refundMethod', 'amount', 'reason',
-          'status', 'processedBy', 'processedByRole', 'createdAt', 'updatedAt'
+          'status', 'processedBy', 'processedByRole', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.orderId)
@@ -963,6 +997,7 @@ service cloud.firestore {
         && data.status == 'COMPLETED'
         && isValidId(data.processedBy)
         && data.processedByRole in ['student', 'staff', 'collector', 'admin']
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -977,7 +1012,7 @@ service cloud.firestore {
           'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
           'orderStatus', 'orderMode', 'totalAmount', 'paymentMethod', 'paymentStatus',
           'reason', 'status', 'reviewedBy', 'reviewedByName', 'reviewedAt',
-          'adminNote', 'createdAt', 'updatedAt'
+          'adminNote', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.orderId)
@@ -995,6 +1030,32 @@ service cloud.firestore {
         && isOptionalString(data, 'reviewedByName', 80)
         && isOptionalTimestamp(data, 'reviewedAt')
         && isOptionalString(data, 'adminNote', 240)
+        && isOptionalBool(data, 'isDemo')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRating(data) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
+          'itemIds', 'itemNames', 'stars', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderId', 'tokenNumber', 'userId', 'studentName',
+          'itemIds', 'itemNames', 'stars', 'comment', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orderId)
+        && data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 24
+        && isValidId(data.userId)
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80
+        && data.itemIds is list && data.itemIds.size() >= 1 && data.itemIds.size() <= 20
+        && isValidId(data.itemIds[0])
+        && data.itemNames is list && data.itemNames.size() >= 1 && data.itemNames.size() <= 20
+        && data.itemNames[0] is string && data.itemNames[0].size() >= 1 && data.itemNames[0].size() <= 120
+        && data.stars is int && data.stars >= 1 && data.stars <= 5
+        && isOptionalString(data, 'comment', 300)
+        && isOptionalBool(data, 'isDemo')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1003,10 +1064,11 @@ service cloud.firestore {
     // 1. USERS (Role & Non-PII Metadata) + PRIVATE PII SUBCOLLECTION
     // =========================================================================
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isStaff());
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin() && resource.data.uid is string;
 
-      // Student self-registration (locked to role='student') OR Admin provisioning
+      // Self-registration: Student is approved immediately; Staff/Collector are created pending.
+      // Admin role can never be self-assigned. Role & status updates are strictly Admin/Function only.
       allow create: if isSignedIn()
         && isValidId(userId)
         && isValidUser(incoming())
@@ -1015,12 +1077,24 @@ service cloud.firestore {
         && (
           (isOwner(userId)
             && incoming().uid == request.auth.uid
-            && incoming().role == 'student'
-            && incoming().status == 'ACTIVE'
             && !('staffCode' in incoming())
             && !('collectorCode' in incoming())
             && !('ecoPoints' in incoming())
-            && !('mustChangePassword' in incoming()))
+            && !('mustChangePassword' in incoming())
+            && !('approvedBy' in incoming())
+            && !('approvedAt' in incoming())
+            && !('rejectedBy' in incoming())
+            && !('rejectedAt' in incoming())
+            && !('rejectionReason' in incoming())
+            && (
+              (incoming().role == 'student'
+                && (!('requestedRole' in incoming()) || incoming().requestedRole == 'student')
+                && incoming().status in ['approved', 'ACTIVE'])
+              ||
+              (incoming().role in ['staff', 'collector']
+                && (!('requestedRole' in incoming()) || incoming().requestedRole == incoming().role)
+                && incoming().status == 'pending')
+            ))
           ||
           (isAdmin() && incoming().uid == userId)
         );
@@ -1037,6 +1111,14 @@ service cloud.firestore {
             && isActiveUser()
             && incoming().role == existing().role
             && incoming().status == existing().status
+            && sameOptionalField(incoming(), existing(), 'requestedRole')
+            && sameOptionalField(incoming(), existing(), 'staffCode')
+            && sameOptionalField(incoming(), existing(), 'collectorCode')
+            && sameOptionalField(incoming(), existing(), 'approvedAt')
+            && sameOptionalField(incoming(), existing(), 'approvedBy')
+            && sameOptionalField(incoming(), existing(), 'rejectedAt')
+            && sameOptionalField(incoming(), existing(), 'rejectedBy')
+            && sameOptionalField(incoming(), existing(), 'rejectionReason')
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLang', 'avatarUrl', 'mustChangePassword', 'updatedAt']))
         );
 
@@ -1085,7 +1167,7 @@ service cloud.firestore {
         && (
           (isOwner(userId)
             && incoming().uid == request.auth.uid
-            && incoming().status == 'ACTIVE'
+            && incoming().status in ['approved', 'ACTIVE']
             && incoming().ecoPoints == 0)
           || (isAdmin() && incoming().uid == userId)
         );
@@ -1115,7 +1197,7 @@ service cloud.firestore {
     }
 
     match /staff/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && ((isOwner(userId) && isActiveUser()) || isAdmin());
       allow list: if isAdmin() && resource.data.uid is string;
 
       allow create: if isAdmin()
@@ -1137,7 +1219,7 @@ service cloud.firestore {
         && (
           isAdmin()
           || (isOwner(userId)
-            && isActiveUser()
+            && isStaff()
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['mustChangePassword', 'updatedAt']))
         );
@@ -1146,7 +1228,7 @@ service cloud.firestore {
     }
 
     match /collectors/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && ((isOwner(userId) && isActiveUser()) || isAdmin());
       allow list: if isAdmin() && resource.data.uid is string;
 
       allow create: if isAdmin()
@@ -1168,7 +1250,7 @@ service cloud.firestore {
         && (
           isAdmin()
           || (isOwner(userId)
-            && isActiveUser()
+            && isCollector()
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['mustChangePassword', 'updatedAt']))
         );
@@ -1324,15 +1406,16 @@ service cloud.firestore {
         || isStaff()
         || (isStudent() && resource.data.userId == request.auth.uid);
 
-      // Student creates INSTANT or ADVANCE order inside atomic checkout transaction OR Staff enters walk-in counter order
+      // Student creates INSTANT or ADVANCE order inside atomic checkout transaction, Staff enters walk-in counter order, or Admin seeds demo orders
       allow create: if isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().id == orderId
-        && incoming().userId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && (
           (isStudent()
+            && incoming().userId == request.auth.uid
+            && !('isDemo' in incoming())
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
             && incoming().status == 'PLACED'
             && (!('orderChannel' in incoming()) || incoming().orderChannel == 'ONLINE')
             && (
@@ -1343,11 +1426,19 @@ service cloud.firestore {
             ))
           ||
           (isStaff()
+            && incoming().userId == request.auth.uid
+            && !('isDemo' in incoming())
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
             && ('orderChannel' in incoming())
             && incoming().orderChannel == 'WALK_IN'
             && incoming().mode == 'INSTANT'
             && incoming().status in ['PLACED', 'ACCEPTED', 'PREPARING']
             && (!('paymentMethod' in incoming()) || incoming().paymentMethod in ['CASH', 'UPI']))
+          ||
+          (isAdmin()
+            && incoming().isDemo == true
+            && incoming().status in ['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'PICKED_UP', 'CANCELLED', 'EXPIRED'])
         );
 
       allow update: if isSignedIn()
@@ -1468,8 +1559,8 @@ service cloud.firestore {
             ]))
         );
 
-      // Orders are strictly immutable and never deleted
-      allow delete: if false;
+      // Real orders are immutable; Admin may delete ONLY demo orders marked isDemo == true
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     // =========================================================================
@@ -1497,8 +1588,10 @@ service cloud.firestore {
         && isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().id == notificationId
-        && incoming().isRead == false
-        && incoming().createdAt == request.time;
+        && (
+          (incoming().isRead == false && incoming().createdAt == request.time && !('isDemo' in incoming()))
+          || (isAdmin() && incoming().isDemo == true)
+        );
 
       allow update: if isSignedIn()
         && isActiveUser()
@@ -1522,7 +1615,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'isRead', 'readAt']))
         );
 
-      allow delete: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     match /notification_events/{eventId} {
@@ -1547,9 +1640,13 @@ service cloud.firestore {
         && isValidId(eventId)
         && isValidNotificationEvent(incoming())
         && incoming().id == eventId
-        && incoming().createdBy == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          (incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && !('isDemo' in incoming()))
+          || (isAdmin() && incoming().isDemo == true)
+        );
 
       allow update: if isSignedIn()
         && isActiveUser()
@@ -1566,7 +1663,7 @@ service cloud.firestore {
           'deliveryStatus', 'retryCount', 'attemptLogs', 'lastError', 'nextRetryAt', 'updatedAt'
         ]);
 
-      allow delete: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     match /notification_templates/{eventType} {
@@ -1631,7 +1728,7 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid)
         );
 
-      allow delete: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     // =========================================================================
@@ -1645,9 +1742,13 @@ service cloud.firestore {
         && isValidId(wasteLogId)
         && isValidWasteLog(incoming())
         && incoming().id == wasteLogId
-        && incoming().loggedBy == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          (incoming().loggedBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && !('isDemo' in incoming()))
+          || (isAdmin() && incoming().isDemo == true)
+        );
 
       allow update: if (isAdmin() || ((isCollector() || isStaff()) && existing().loggedBy == request.auth.uid))
         && isValidId(wasteLogId)
@@ -1660,7 +1761,7 @@ service cloud.firestore {
           'weightKg', 'wastewaterLitres', 'co2SavedKg', 'reason', 'notes', 'category', 'mealPeriod', 'updatedAt'
         ]);
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     match /waste_pickup_requests/{requestId} {
@@ -1671,10 +1772,14 @@ service cloud.firestore {
         && isValidId(requestId)
         && isValidWastePickupRequest(incoming())
         && incoming().id == requestId
-        && incoming().requestedBy == request.auth.uid
-        && incoming().status == 'PENDING'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (
+          (incoming().requestedBy == request.auth.uid
+            && incoming().status == 'PENDING'
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && !('isDemo' in incoming()))
+          || (isAdmin() && incoming().isDemo == true)
+        );
 
       allow update: if (isCollector() || isAdmin())
         && isValidId(requestId)
@@ -1693,7 +1798,7 @@ service cloud.firestore {
           'receivedAt', 'collectedAt', 'notes', 'updatedAt'
         ]);
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     match /daily_eco_summaries/{dateId} {
@@ -1704,9 +1809,12 @@ service cloud.firestore {
         && isValidId(dateId)
         && isValidDailyEcoSummary(incoming())
         && incoming().date == dateId
-        && incoming().updatedAt == request.time;
+        && (
+          (incoming().updatedAt == request.time && !('isDemo' in incoming()))
+          || (isAdmin() && incoming().isDemo == true)
+        );
 
-      allow delete: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     // =========================================================================
@@ -1719,23 +1827,28 @@ service cloud.firestore {
       allow create: if isValidId(logId)
         && isValidAuditLog(incoming())
         && incoming().id == logId
-        && incoming().actorId == request.auth.uid
-        && incoming().createdAt == request.time
         && (
-          isAdmin()
-          || isStaff()
-          || isCollector()
-          || (isStudent()
-            && incoming().actorRole == 'student'
-            && incoming().targetCollection in ['orders', 'wallets', 'payments', 'refunds', 'cancellation_requests']
-            && incoming().action in [
-              'ORDER_PLACED', 'ORDER_CANCELLED', 'ORDER_EXPIRED',
-              'WALLET_RECHARGED', 'PAYMENT_RECORDED', 'REFUND_PROCESSED',
-              'CANCELLATION_REQUESTED'
-            ])
+          (incoming().actorId == request.auth.uid
+            && incoming().createdAt == request.time
+            && !('isDemo' in incoming())
+            && (
+              isAdmin()
+              || isStaff()
+              || isCollector()
+              || (isStudent()
+                && incoming().actorRole == 'student'
+                && incoming().targetCollection in ['orders', 'wallets', 'payments', 'refunds', 'cancellation_requests']
+                && incoming().action in [
+                  'ORDER_PLACED', 'ORDER_CANCELLED', 'ORDER_EXPIRED',
+                  'WALLET_RECHARGED', 'PAYMENT_RECORDED', 'REFUND_PROCESSED',
+                  'CANCELLATION_REQUESTED'
+                ])
+            ))
+          || (isAdmin() && incoming().isDemo == true)
         );
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     // =========================================================================
@@ -2011,10 +2124,13 @@ service cloud.firestore {
         && isValidId(txId)
         && isValidWalletTransaction(incoming())
         && incoming().id == txId
-        && incoming().createdAt == request.time
-        && (isAdmin() || isStaff() || (isStudent() && incoming().userId == request.auth.uid));
+        && (
+          (incoming().createdAt == request.time && !('isDemo' in incoming()) && (isAdmin() || isStaff() || (isStudent() && incoming().userId == request.auth.uid)))
+          || (isAdmin() && incoming().isDemo == true)
+        );
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     // =========================================================================
@@ -2034,9 +2150,10 @@ service cloud.firestore {
         && isValidId(paymentId)
         && isValidPayment(incoming())
         && incoming().id == paymentId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (isAdmin() || isStaff() || (isStudent() && incoming().userId == request.auth.uid));
+        && (
+          (incoming().createdAt == request.time && incoming().updatedAt == request.time && !('isDemo' in incoming()) && (isAdmin() || isStaff() || (isStudent() && incoming().userId == request.auth.uid)))
+          || (isAdmin() && incoming().isDemo == true)
+        );
 
       allow update: if isSignedIn()
         && isValidId(paymentId)
@@ -2058,7 +2175,7 @@ service cloud.firestore {
             && incoming().status in ['REFUNDED', 'CANCELLED'])
         );
 
-      allow delete: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     match /refunds/{refundId} {
@@ -2075,23 +2192,28 @@ service cloud.firestore {
         && isValidId(refundId)
         && isValidRefund(incoming())
         && incoming().id == refundId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && (
-          isAdmin()
-          || (isStaff() && incoming().processedBy == request.auth.uid)
-          || (isStudent()
-            && incoming().userId == request.auth.uid
-            && incoming().processedBy == request.auth.uid
-            && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
-            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
-            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status in ['PLACED', 'ACCEPTED']
-            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.paymentStatus == 'PAID'
-            && incoming().amount == get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.totalAmount
-            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'CANCELLED')
+          (isAdmin() && incoming().isDemo == true)
+          || (incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && !('isDemo' in incoming())
+            && (
+              isAdmin()
+              || (isStaff() && incoming().processedBy == request.auth.uid)
+              || (isStudent()
+                && incoming().userId == request.auth.uid
+                && incoming().processedBy == request.auth.uid
+                && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+                && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
+                && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status in ['PLACED', 'ACCEPTED']
+                && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.paymentStatus == 'PAID'
+                && incoming().amount == get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.totalAmount
+                && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'CANCELLED')
+            ))
         );
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     // =========================================================================
@@ -2134,7 +2256,7 @@ service cloud.firestore {
           'status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'adminNote', 'updatedAt'
         ]);
 
-      allow delete: if false;
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
 
     // =========================================================================
@@ -2214,6 +2336,47 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // 19. STUDENT MEAL RATINGS (/ratings)
+    // =========================================================================
+    match /ratings/{ratingId} {
+      allow get: if isValidId(ratingId);
+      allow list: if resource.data.stars is int && resource.data.stars >= 1 && resource.data.stars <= 5;
+
+      allow create: if isSignedIn()
+        && isValidId(ratingId)
+        && isValidRating(incoming())
+        && incoming().id == ratingId
+        && (
+          (isStudent()
+            && incoming().userId == request.auth.uid
+            && !('isDemo' in incoming())
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
+            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
+            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'PICKED_UP')
+          || (isAdmin() && incoming().isDemo == true)
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(ratingId)
+        && isValidRating(incoming())
+        && incoming().id == existing().id
+        && incoming().orderId == existing().orderId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isStudent()
+            && existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stars', 'comment', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && existing().isDemo == true;
     }
   }
 }

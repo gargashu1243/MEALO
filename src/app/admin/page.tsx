@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Bell,
+  Database,
   Download,
   FileSpreadsheet,
   FileText,
   Leaf,
+  Loader2,
   LogOut,
   Megaphone,
   Monitor,
@@ -16,9 +18,12 @@ import {
   Shield,
   Sliders,
   Sparkles,
+  Trash2,
+  UserCheck,
   Users,
   Utensils,
 } from 'lucide-react';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
@@ -34,7 +39,11 @@ import { SustainabilityDashboard } from '@/components/sustainability/Sustainabil
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import {
+  formatAccountStatusLabel,
+  getRoleHomePath,
+  isAccountApproved,
+} from '@/lib/domain/auth';
 import {
   exportAdminExcelReport,
   exportAdminPdfReport,
@@ -43,6 +52,11 @@ import {
   subscribeAllOrdersAdmin,
   subscribeAuditLogsAdmin,
 } from '@/lib/firebase/adminOpsService';
+import { db } from '@/lib/firebase/client';
+import {
+  clearDemoData,
+  seedDemoEnvironment,
+} from '@/lib/firebase/demoSeedService';
 import { subscribeCanteenSettings } from '@/lib/firebase/slotService';
 import {
   subscribeAllPayments,
@@ -64,6 +78,7 @@ import type {
 
 type AdminSection =
   | 'orders'
+  | 'approvals'
   | 'users'
   | 'rules'
   | 'finance'
@@ -78,6 +93,7 @@ const ADMIN_TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'orders', label: 'Live Orders & Overrides', icon: Sparkles },
+  { id: 'approvals', label: 'Pending Approvals', icon: UserCheck },
   { id: 'users', label: 'Users & Staff IDs', icon: Users },
   { id: 'rules', label: 'Rules Settings', icon: Sliders },
   { id: 'finance', label: 'Payments & Daily Collection', icon: Receipt },
@@ -91,6 +107,7 @@ export default function AdminPortalPage() {
   const router = useRouter();
   const { user, profile, authReady, logout } = useFirebase();
   const [section, setSection] = useState<AdminSection>('orders');
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
 
   const [orders, setOrders] = useState<OrderDoc[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
@@ -103,18 +120,39 @@ export default function AdminPortalPage() {
   );
   const [auditLogs, setAuditLogs] = useState<AuditLogDoc[]>([]);
   const [auditLoading, setAuditLoading] = useState(true);
+  const [demoBusy, setDemoBusy] = useState<'seed' | 'clear' | null>(null);
 
   useEffect(() => {
     if (!authReady) return;
     if (!user || !profile) {
       router.replace('/login?redirect=/admin');
-    } else if (profile.role !== 'admin') {
+    } else if (profile.role !== 'admin' || !isAccountApproved(profile.status)) {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
     }
   }, [authReady, user, profile, router]);
 
   useEffect(() => {
-    if (!profile || profile.role !== 'admin') return;
+    if (!profile || profile.role !== 'admin' || !isAccountApproved(profile.status)) {
+      return;
+    }
+
+    const unsubPending = onSnapshot(
+      query(collection(db, 'users'), where('status', 'in', ['pending', 'PENDING'])),
+      (snap) => {
+        const count = snap.docs.filter((d) => {
+          const role = d.data()?.role;
+          const req = d.data()?.requestedRole;
+          return (
+            role === 'staff' ||
+            role === 'collector' ||
+            req === 'staff' ||
+            req === 'collector'
+          );
+        }).length;
+        setPendingApprovalsCount(count);
+      },
+      () => {}
+    );
 
     const unsubOrders = subscribeAllOrdersAdmin(
       (rows) => {
@@ -141,6 +179,7 @@ export default function AdminPortalPage() {
     );
 
     return () => {
+      unsubPending();
       unsubOrders();
       unsubSettings();
       unsubPayments();
@@ -194,6 +233,45 @@ export default function AdminPortalPage() {
     }
   };
 
+  const handleSeedDemo = async () => {
+    if (!profile) return;
+    setDemoBusy('seed');
+    try {
+      const summary = await seedDemoEnvironment(
+        profile.uid,
+        profile.displayName
+      );
+      toast.success('Faculty demo dataset seeded', {
+        description: `${summary.seededOrders} today orders, ${summary.seededWasteLogs} waste logs (18 kg food + 320 L water), ${summary.seededPickups} pickups, ${summary.seededRatings} ratings & ${summary.seededNotifications} notifications.`,
+      });
+    } catch (err) {
+      toast.error('Failed to seed demo data', {
+        description:
+          err instanceof Error ? err.message : 'Unable to seed demo records.',
+      });
+    } finally {
+      setDemoBusy(null);
+    }
+  };
+
+  const handleClearDemo = async () => {
+    setDemoBusy('clear');
+    try {
+      const res = await clearDemoData();
+      toast.success(`Cleared ${res.deletedDocs} demo record(s)`, {
+        description:
+          'Deleted only isDemo: true records. Menu items, users, and canteen settings were preserved.',
+      });
+    } catch (err) {
+      toast.error('Failed to clear demo data', {
+        description:
+          err instanceof Error ? err.message : 'Unable to clear demo records.',
+      });
+    } finally {
+      setDemoBusy(null);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
@@ -201,7 +279,10 @@ export default function AdminPortalPage() {
         id="main-content"
         className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8"
       >
-        {!authReady || !profile || profile.role !== 'admin' ? (
+        {!authReady ||
+        !profile ||
+        profile.role !== 'admin' ||
+        !isAccountApproved(profile.status) ? (
           <div className="space-y-6">
             <Skeleton className="h-24 w-full rounded-2xl" />
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -224,12 +305,42 @@ export default function AdminPortalPage() {
                   Welcome, {profile.displayName}
                 </h1>
                 <p className="mt-1 text-sm text-[var(--mealo-muted)]">
-                  Signed in as {user?.email} · Live canteen flows, rules, overrides, daily collections, waste reconciliation &amp; exports.
+                  Signed in as {user?.email} · Pending approvals, staff/collector
+                  provisioning, live orders, finance &amp; waste reconciliation.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <Badge variant="success">{profile.status}</Badge>
+                <Badge variant="success">
+                  {formatAccountStatusLabel(profile.status)}
+                </Badge>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={demoBusy !== null}
+                  onClick={() => void handleSeedDemo()}
+                >
+                  {demoBusy === 'seed' ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#2F9E44]" />
+                  ) : (
+                    <Database className="h-4 w-4 text-[#2F9E44]" />
+                  )}
+                  <span>Seed Demo Data</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={demoBusy !== null}
+                  onClick={() => void handleClearDemo()}
+                  className="border-[#EF4444]/40 text-[#B91C1C] hover:bg-[#EF4444]/10 dark:text-[#FCA5A5]"
+                >
+                  {demoBusy === 'clear' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  <span>Clear demo data</span>
+                </Button>
                 <Button type="button" variant="outline" onClick={handleExportPdf}>
                   <Download className="h-4 w-4 text-[#2F9E44]" />
                   <span>Export PDF</span>
@@ -270,7 +381,8 @@ export default function AdminPortalPage() {
                 className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EF4444]/45 bg-[#EF4444]/10 px-4 py-3 text-sm text-[#991B1B] dark:text-[#FCA5A5]"
               >
                 <span className="font-semibold">
-                  Emergency Ordering Pause is ACTIVE — New student checkouts are currently blocked.
+                  Emergency Ordering Pause is ACTIVE — New student checkouts are
+                  currently blocked.
                 </span>
                 <Button
                   type="button"
@@ -290,6 +402,8 @@ export default function AdminPortalPage() {
               {ADMIN_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const active = section === tab.id;
+                const showPendingCount =
+                  tab.id === 'approvals' && pendingApprovalsCount > 0;
                 return (
                   <Button
                     key={tab.id}
@@ -300,6 +414,11 @@ export default function AdminPortalPage() {
                   >
                     <Icon className="h-4 w-4" />
                     <span>{tab.label}</span>
+                    {showPendingCount && (
+                      <span className="ml-1 inline-flex min-w-[20px] items-center justify-center rounded-full bg-[#F59E0B] px-1.5 py-0.5 text-[11px] font-bold text-[#1F2937]">
+                        {pendingApprovalsCount}
+                      </span>
+                    )}
                   </Button>
                 );
               })}
@@ -313,8 +432,12 @@ export default function AdminPortalPage() {
                 adminUid={profile.uid}
                 adminName={profile.displayName}
               />
-            ) : section === 'users' ? (
-              <AdminUsersPanel actorUid={profile.uid} />
+            ) : section === 'approvals' || section === 'users' ? (
+              <AdminUsersPanel
+                actorUid={profile.uid}
+                initialTab={section === 'approvals' ? 'pending' : 'users'}
+                onPendingCountChange={setPendingApprovalsCount}
+              />
             ) : section === 'rules' ? (
               <AdminRulesSettingsPanel
                 adminUid={profile.uid}

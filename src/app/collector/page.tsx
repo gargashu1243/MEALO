@@ -15,7 +15,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import {
+  formatAccountStatusLabel,
+  getRoleHomePath,
+  isAccountPending,
+} from '@/lib/domain/auth';
 import {
   completeTemporaryPasswordChange,
   fetchRoleProfile,
@@ -38,6 +42,10 @@ export default function CollectorPortalPage() {
     }
     if (profile.role !== 'collector') {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+      return;
+    }
+    if (profile.status !== 'approved') {
+      router.replace(isAccountPending(profile.status) ? '/login?pending=1' : '/login?denied=1');
       return;
     }
 
@@ -82,7 +90,7 @@ export default function CollectorPortalPage() {
         id="main-content"
         className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8"
       >
-        {!authReady || !profile || profile.role !== 'collector' ? (
+        {!authReady || !profile || profile.role !== 'collector' || profile.status !== 'approved' ? (
           <div className="space-y-6">
             <Skeleton className="h-28 w-full" />
             <Skeleton className="h-48 w-full" />
@@ -111,7 +119,7 @@ export default function CollectorPortalPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <Badge variant="success">{profile.status}</Badge>
+                  <Badge variant="success">{formatAccountStatusLabel(profile.status)}</Badge>
                   <Link href="/sustainability">
                     <Button type="button" variant="outline" size="staff">
                       <BarChart3 className="h-4 w-4 text-[#2F9E44]" />

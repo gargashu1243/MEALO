@@ -12,6 +12,10 @@ export interface MealoSessionPayload {
 
 const VALID_ROLES: UserRole[] = ['student', 'staff', 'collector', 'admin'];
 const VALID_STATUSES: AccountStatus[] = [
+  'approved',
+  'pending',
+  'rejected',
+  'blocked',
   'ACTIVE',
   'BLOCKED',
   'SUSPENDED',

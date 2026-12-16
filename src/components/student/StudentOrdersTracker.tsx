@@ -16,6 +16,7 @@ import {
   Receipt,
   ShieldAlert,
   Sparkles,
+  Star,
   Timer,
   Utensils,
   Wallet,
@@ -44,6 +45,10 @@ import {
 import { subscribeStudentOrders } from '@/lib/firebase/orderService';
 import { emitNotificationEvent } from '@/lib/firebase/notificationService';
 import {
+  submitOrderRating,
+  subscribeStudentRatings,
+} from '@/lib/firebase/ratingService';
+import {
   expireReadyOrderTransaction,
   studentCancelOrderWithRefund,
   studentRequestOrderCancellation,
@@ -53,6 +58,7 @@ import type {
   CancellationRequestDoc,
   OrderDoc,
   OrderStatus,
+  RatingDoc,
 } from '@/types/firestore';
 
 const TRACKING_STEPS: Array<{
@@ -159,6 +165,11 @@ export function StudentOrdersTracker({
   const [cancelReason, setCancelReason] = useState('');
   const [submittingCancel, setSubmittingCancel] = useState(false);
 
+  const [ratings, setRatings] = useState<RatingDoc[]>([]);
+  const [ratingStars, setRatingStars] = useState<number>(5);
+  const [ratingComment, setRatingComment] = useState<string>('');
+  const [savingRating, setSavingRating] = useState(false);
+
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
@@ -186,9 +197,11 @@ export function StudentOrdersTracker({
       setCancelRequests,
       () => {}
     );
+    const unsubRatings = subscribeStudentRatings(uid, setRatings);
     return () => {
       unsubOrders();
       unsubReqs();
+      unsubRatings();
     };
   }, [uid]);
 
@@ -224,12 +237,12 @@ export function StudentOrdersTracker({
     }
   }, [orders, nowMs, uid, studentName]);
 
-  // Emit 10-minute pickup reminder once per order when Advance Needed-by or legacy slot approaches
+  // Emit 10-minute pickup reminder once per order when Advance Needed-by approaches
   useEffect(() => {
     for (const ord of orders) {
-      const targetTs = ord.neededByTime ?? ord.slotStartTime;
-      if ((ord.mode !== 'ADVANCE' && ord.mode !== 'PRE_ORDER') || !targetTs) continue;
-      if (ord.mode === 'ADVANCE' && ord.advanceApprovalStatus !== 'APPROVED') continue;
+      const targetTs = ord.neededByTime;
+      if (ord.mode !== 'ADVANCE' || !targetTs) continue;
+      if (ord.advanceApprovalStatus !== 'APPROVED') continue;
       if (
         ord.status !== 'PLACED' &&
         ord.status !== 'ACCEPTED' &&
@@ -241,9 +254,7 @@ export function StudentOrdersTracker({
       const diffMs = startMs - nowMs;
       if (diffMs > 0 && diffMs <= 10.5 * 60_000 && !reminderSentRef.current.has(ord.id)) {
         reminderSentRef.current.add(ord.id);
-        const targetClock = ord.slotEndTime
-          ? `${formatTs(targetTs)}–${formatTs(ord.slotEndTime)}`
-          : formatTs(targetTs);
+        const targetClock = formatTs(targetTs);
         void emitNotificationEvent({
           eventType: 'PICKUP_REMINDER_10M',
           actorUid: uid,
@@ -296,6 +307,41 @@ export function StudentOrdersTracker({
       cancelRequests.find((r) => r.orderId === activeOrder.id) ?? null
     );
   }, [activeOrder, cancelRequests]);
+
+  const activeOrderRating = useMemo(() => {
+    if (!activeOrder) return null;
+    return ratings.find((r) => r.orderId === activeOrder.id) ?? null;
+  }, [activeOrder, ratings]);
+
+  useEffect(() => {
+    if (activeOrderRating) {
+      setRatingStars(activeOrderRating.stars);
+      setRatingComment(activeOrderRating.comment ?? '');
+    } else {
+      setRatingStars(5);
+      setRatingComment('');
+    }
+  }, [activeOrderRating]);
+
+  const handleSaveRating = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeOrder || activeOrder.status !== 'PICKED_UP') return;
+    setSavingRating(true);
+    try {
+      await submitOrderRating({
+        order: activeOrder,
+        stars: ratingStars,
+        comment: ratingComment,
+      });
+      toast.success(`Rated Token #${activeOrder.tokenNumber} (${ratingStars} ★)`);
+    } catch (err) {
+      toast.error('Could not save rating', {
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setSavingRating(false);
+    }
+  };
 
   const modalEval = useMemo(
     () =>
@@ -430,11 +476,6 @@ export function StudentOrdersTracker({
                           <>
                             <Clock className="h-3 w-3 text-[#2F9E44]" />
                             <span>Advance Order</span>
-                          </>
-                        ) : activeOrder.mode === 'PRE_ORDER' ? (
-                          <>
-                            <Clock className="h-3 w-3 text-[#2F9E44]" />
-                            <span>Advance (Legacy)</span>
                           </>
                         ) : (
                           <>
@@ -689,28 +730,6 @@ export function StudentOrdersTracker({
                         )}
                       </div>
                     </>
-                  ) : activeOrder.mode === 'PRE_ORDER' ? (
-                    <>
-                      <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F9E44]">
-                          <Clock className="h-4 w-4" />
-                          <span>Pickup Window (Historical)</span>
-                        </div>
-                        <p className="mt-1 font-heading text-lg font-bold tabular-nums">
-                          {formatTs(activeOrder.slotStartTime)} –{' '}
-                          {formatTs(activeOrder.slotEndTime)}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-4">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#FF8A3D]">
-                          <ChefHat className="h-4 w-4" />
-                          <span>Kitchen Start Time</span>
-                        </div>
-                        <p className="mt-1 font-heading text-lg font-bold tabular-nums">
-                          {formatTs(activeOrder.kitchenStartTime)}
-                        </p>
-                      </div>
-                    </>
                   ) : (
                     <>
                       <div className="rounded-2xl border border-[#2F9E44]/25 bg-[#DCFCE7]/35 p-4 dark:bg-[#22C55E]/10 space-y-2">
@@ -849,6 +868,67 @@ export function StudentOrdersTracker({
                     </span>
                   </div>
                 </div>
+
+                {/* Student Meal Rating (Completed Orders) */}
+                {activeOrder.status === 'PICKED_UP' && (
+                  <form
+                    onSubmit={handleSaveRating}
+                    className="rounded-2xl border border-[#2F9E44]/30 bg-[#2F9E44]/5 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2F9E44]">
+                        <Star className="h-4 w-4 fill-[#FF8A3D] text-[#FF8A3D]" />
+                        <span>
+                          {activeOrderRating
+                            ? 'Your Meal Rating (Saved)'
+                            : 'Rate Your Meal'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((starVal) => (
+                          <button
+                            key={starVal}
+                            type="button"
+                            aria-label={`Rate ${starVal} stars`}
+                            onClick={() => setRatingStars(starVal)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[#FF8A3D]/15 transition-colors"
+                          >
+                            <Star
+                              className={`h-5 w-5 ${
+                                starVal <= ratingStars
+                                  ? 'fill-[#FF8A3D] text-[#FF8A3D]'
+                                  : 'text-[var(--mealo-muted)]'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Input
+                        value={ratingComment}
+                        onChange={(e) => setRatingComment(e.target.value)}
+                        placeholder="Quick feedback for the kitchen (optional)..."
+                        maxLength={300}
+                        className="flex-1 bg-[var(--mealo-surface)]"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={savingRating}
+                        className="shrink-0"
+                      >
+                        {savingRating && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        )}
+                        <span>
+                          {activeOrderRating ? 'Update Rating' : 'Submit Rating'}
+                        </span>
+                      </Button>
+                    </div>
+                  </form>
+                )}
               </CardContent>
             </Card>
           </div>

@@ -17,11 +17,23 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db, googleProvider } from '@/lib/firebase/client';
 import { handleFirestoreError, OperationType } from '@/lib/firebase/errors';
 import {
-  bootstrapAdminRecordIfNeeded,
+  isAccountApproved,
+  isAccountBlocked,
+  isAccountPending,
+  isAccountRejected,
+  PENDING_APPROVAL_MESSAGE,
+} from '@/lib/domain/auth';
+import {
   clearServerSessionCookie,
   syncServerSessionCookie,
 } from '@/lib/firebase/authService';
 import type { UserDoc, UserRole } from '@/types/firestore';
+
+export type AccountGateState =
+  | { kind: 'blocked' }
+  | { kind: 'pending' }
+  | { kind: 'rejected'; reason?: string }
+  | null;
 
 interface FirebaseContextValue {
   user: FirebaseUser | null;
@@ -29,6 +41,7 @@ interface FirebaseContextValue {
   role: UserRole | null;
   authReady: boolean;
   isBlocked: boolean;
+  accountGate: AccountGateState;
   signInWithGoogle: () => Promise<UserDoc | null>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<UserDoc | null>;
@@ -47,9 +60,12 @@ export function FirebaseProvider({
   const [profile, setProfile] = useState<UserDoc | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isBlocked, setIsBlocked] = useState(false);
+  const [accountGate, setAccountGate] = useState<AccountGateState>(null);
 
   const loadAndSyncProfile = useCallback(
-    async (nextUser: FirebaseUser): Promise<UserDoc | null> => {
+    async (
+      nextUser: FirebaseUser
+    ): Promise<{ profile: UserDoc | null; gate: AccountGateState }> => {
       const userPath = `users/${nextUser.uid}`;
       let loadedProfile: UserDoc | null = null;
 
@@ -57,8 +73,6 @@ export function FirebaseProvider({
         const snap = await getDoc(doc(db, 'users', nextUser.uid));
         if (snap.exists()) {
           loadedProfile = snap.data() as UserDoc;
-        } else {
-          loadedProfile = await bootstrapAdminRecordIfNeeded(nextUser);
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -68,27 +82,62 @@ export function FirebaseProvider({
         loadedProfile = null;
       }
 
-      if (
-        loadedProfile &&
-        (loadedProfile.status === 'BLOCKED' ||
-          loadedProfile.status === 'SUSPENDED')
-      ) {
-        setIsBlocked(true);
-        setProfile(null);
-        setUser(null);
-        await clearServerSessionCookie().catch(() => undefined);
-        await signOut(auth).catch(() => undefined);
-        return null;
+      if (loadedProfile) {
+        if (isAccountBlocked(loadedProfile.status)) {
+          const gate: AccountGateState = { kind: 'blocked' };
+          setIsBlocked(true);
+          setAccountGate(gate);
+          setProfile(null);
+          setUser(null);
+          await clearServerSessionCookie().catch(() => undefined);
+          await signOut(auth).catch(() => undefined);
+          return { profile: null, gate };
+        }
+
+        if (isAccountRejected(loadedProfile.status)) {
+          const gate: AccountGateState = {
+            kind: 'rejected',
+            reason: loadedProfile.rejectionReason,
+          };
+          setIsBlocked(false);
+          setAccountGate(gate);
+          setProfile(null);
+          setUser(null);
+          await clearServerSessionCookie().catch(() => undefined);
+          await signOut(auth).catch(() => undefined);
+          return { profile: null, gate };
+        }
+
+        const staffOrCollectorUnapproved =
+          (loadedProfile.role === 'staff' ||
+            loadedProfile.role === 'collector') &&
+          loadedProfile.status !== 'approved';
+
+        if (
+          isAccountPending(loadedProfile.status) ||
+          staffOrCollectorUnapproved ||
+          !isAccountApproved(loadedProfile.status)
+        ) {
+          const gate: AccountGateState = { kind: 'pending' };
+          setIsBlocked(false);
+          setAccountGate(gate);
+          setProfile(null);
+          setUser(null);
+          await clearServerSessionCookie().catch(() => undefined);
+          await signOut(auth).catch(() => undefined);
+          return { profile: null, gate };
+        }
       }
 
       setIsBlocked(false);
+      setAccountGate(null);
       setProfile(loadedProfile);
 
       if (loadedProfile) {
         await syncServerSessionCookie(nextUser).catch(() => undefined);
       }
 
-      return loadedProfile;
+      return { profile: loadedProfile, gate: null };
     },
     []
   );
@@ -109,8 +158,25 @@ export function FirebaseProvider({
 
   const signInWithGoogle = async (): Promise<UserDoc | null> => {
     setIsBlocked(false);
+    setAccountGate(null);
     const result = await signInWithPopup(auth, googleProvider);
-    return loadAndSyncProfile(result.user);
+    const { profile: loaded, gate } = await loadAndSyncProfile(result.user);
+
+    if (gate?.kind === 'pending') {
+      throw new Error(PENDING_APPROVAL_MESSAGE);
+    }
+    if (gate?.kind === 'rejected') {
+      throw new Error(
+        gate.reason
+          ? `Your account request was rejected: ${gate.reason}`
+          : 'Your account request was rejected by an administrator.'
+      );
+    }
+    if (gate?.kind === 'blocked') {
+      throw new Error('Your account has been blocked by an administrator.');
+    }
+
+    return loaded;
   };
 
   const logout = async () => {
@@ -119,12 +185,14 @@ export function FirebaseProvider({
     setProfile(null);
     setUser(null);
     setIsBlocked(false);
+    setAccountGate(null);
   };
 
   const refreshProfile = async (): Promise<UserDoc | null> => {
     const current = auth.currentUser;
     if (!current) return null;
-    return loadAndSyncProfile(current);
+    const { profile: loaded } = await loadAndSyncProfile(current);
+    return loaded;
   };
 
   return (
@@ -135,6 +203,7 @@ export function FirebaseProvider({
         role: profile?.role ?? null,
         authReady,
         isBlocked,
+        accountGate,
         signInWithGoogle,
         logout,
         refreshProfile,

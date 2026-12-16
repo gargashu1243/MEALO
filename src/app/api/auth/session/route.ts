@@ -6,6 +6,13 @@ import {
   verifySessionToken,
 } from '@/lib/auth/sessionToken';
 import {
+  isAccountApproved,
+  isAccountBlocked,
+  isAccountPending,
+  isAccountRejected,
+  PENDING_APPROVAL_MESSAGE,
+} from '@/lib/domain/auth';
+import {
   resolveUserAccessFromFirestore,
   verifyFirebaseIdToken,
 } from '@/lib/firebase/firebaseJwt';
@@ -95,13 +102,65 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    if (access.status === 'BLOCKED' || access.status === 'SUSPENDED') {
+    if (isAccountPending(access.status)) {
+      const res = NextResponse.json(
+        {
+          authenticated: false,
+          pending: true,
+          status: access.status,
+          error: PENDING_APPROVAL_MESSAGE,
+        },
+        { status: 403 }
+      );
+      res.cookies.set({ ...buildCookieOptions(req, 0), value: '' });
+      return res;
+    }
+
+    if (isAccountRejected(access.status)) {
+      const res = NextResponse.json(
+        {
+          authenticated: false,
+          rejected: true,
+          status: access.status,
+          ...(access.rejectionReason
+            ? { rejectionReason: access.rejectionReason }
+            : {}),
+          error: access.rejectionReason
+            ? `Your account request was rejected: ${access.rejectionReason}`
+            : 'Your account request was rejected by an administrator.',
+        },
+        { status: 403 }
+      );
+      res.cookies.set({ ...buildCookieOptions(req, 0), value: '' });
+      return res;
+    }
+
+    if (isAccountBlocked(access.status)) {
       const res = NextResponse.json(
         {
           authenticated: false,
           blocked: true,
           status: access.status,
           error: 'Your account has been blocked by an administrator.',
+        },
+        { status: 403 }
+      );
+      res.cookies.set({ ...buildCookieOptions(req, 0), value: '' });
+      return res;
+    }
+
+    const roleApproved =
+      access.role === 'staff' || access.role === 'collector'
+        ? access.status === 'approved'
+        : isAccountApproved(access.status);
+
+    if (!roleApproved) {
+      const res = NextResponse.json(
+        {
+          authenticated: false,
+          pending: true,
+          status: access.status,
+          error: PENDING_APPROVAL_MESSAGE,
         },
         { status: 403 }
       );

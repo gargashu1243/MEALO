@@ -31,7 +31,6 @@ import { Label } from '@/components/ui/label';
 import {
   buildCombinedBatchTasks,
   formatClockShort,
-  getOrderKitchenStartMs,
   getOrderReadyByMs,
   isOrderAwaitingAdvanceApproval,
   sortOrdersFcfs,
@@ -372,11 +371,7 @@ export function StaffKanbanBoard({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <Badge
-                        variant={
-                          task.mode === 'ADVANCE' || task.mode === 'PRE_ORDER'
-                            ? 'info'
-                            : 'warning'
-                        }
+                        variant={task.mode === 'ADVANCE' ? 'info' : 'warning'}
                       >
                         {task.bucketLabel}
                       </Badge>
@@ -510,7 +505,6 @@ export function StaffKanbanBoard({
                 {col.list.map((order) => {
                   const awaitingAdvance = isOrderAwaitingAdvanceApproval(order);
                   const readyByMs = getOrderReadyByMs(order);
-                  const kitchenStartMs = getOrderKitchenStartMs(order);
                   const undoSec = getUndoRemainingSeconds(order, nowMs);
                   const isBusy = busyOrderId === order.id;
                   const isOverdue =
@@ -551,9 +545,7 @@ export function StaffKanbanBoard({
                               >
                                 {order.mode === 'ADVANCE'
                                   ? 'Advance Needed-by'
-                                  : order.mode === 'PRE_ORDER'
-                                    ? 'Advance (Legacy)'
-                                    : 'Instant FCFS'}
+                                  : 'Instant FCFS'}
                               </Badge>
                             )}
                             {awaitingAdvance && (
@@ -593,11 +585,6 @@ export function StaffKanbanBoard({
                                   60000
                               )}
                               m
-                            </p>
-                          )}
-                          {order.mode === 'PRE_ORDER' && (
-                            <p className="text-[11px] text-[var(--mealo-muted)]">
-                              Start {formatClockShort(kitchenStartMs)}
                             </p>
                           )}
                         </div>

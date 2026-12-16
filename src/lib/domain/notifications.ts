@@ -10,7 +10,9 @@ export type NotificationEventType =
   | 'DELAY'
   | 'WASTE_PICKUP'
   | 'WASTE_RECEIVED'
-  | 'WEIGHT_MISMATCH';
+  | 'WEIGHT_MISMATCH'
+  | 'ACCOUNT_APPROVED'
+  | 'ACCOUNT_REJECTED';
 
 export type NotificationTargetRole =
   | 'user'
@@ -39,6 +41,8 @@ export const NOTIFICATION_EVENT_TYPES: readonly NotificationEventType[] = [
   'WASTE_PICKUP',
   'WASTE_RECEIVED',
   'WEIGHT_MISMATCH',
+  'ACCOUNT_APPROVED',
+  'ACCOUNT_REJECTED',
 ] as const;
 
 export const MANDATORY_NOTIFICATION_EVENTS: readonly NotificationEventType[] = [
@@ -276,6 +280,42 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: Record<
     bodyHi:
       'अनुमानित {{estimatedWeightKg}} किग्रा बनाम प्राप्त {{collectedWeightKg}} किग्रा ({{variancePercent}}% अंतर)। लॉग की जांच करें।',
   },
+  ACCOUNT_APPROVED: {
+    eventType: 'ACCOUNT_APPROVED',
+    labelEn: 'Account Approved',
+    labelHi: 'खाता स्वीकृत',
+    descriptionEn:
+      'Sent when an administrator approves a pending Staff or Eco Collector account.',
+    descriptionHi:
+      'जब एडमिन लंबित स्टाफ या इको कलेक्टर खाते को स्वीकृत करता है।',
+    mandatory: true,
+    defaultTargetRole: 'user',
+    placeholders: ['name', 'roleLabel', 'roleCode'],
+    titleEn: 'Account Approved · {{roleCode}}',
+    titleHi: 'खाता स्वीकृत · {{roleCode}}',
+    bodyEn:
+      'Welcome {{name}}! Your {{roleLabel}} account is approved with ID {{roleCode}}. Sign in to access your portal.',
+    bodyHi:
+      'स्वागत है {{name}}! आपका {{roleLabel}} खाता ID {{roleCode}} के साथ स्वीकृत है। पोर्टल खोलने के लिए साइन इन करें।',
+  },
+  ACCOUNT_REJECTED: {
+    eventType: 'ACCOUNT_REJECTED',
+    labelEn: 'Account Rejected',
+    labelHi: 'खाता अस्वीकृत',
+    descriptionEn:
+      'Sent when an administrator rejects a pending Staff or Eco Collector registration.',
+    descriptionHi:
+      'जब एडमिन लंबित स्टाफ या इको कलेक्टर पंजीकरण को अस्वीकार करता है।',
+    mandatory: true,
+    defaultTargetRole: 'user',
+    placeholders: ['name', 'roleLabel', 'reason'],
+    titleEn: 'Account Registration Rejected',
+    titleHi: 'खाता पंजीकरण अस्वीकृत',
+    bodyEn:
+      'Hello {{name}}, your {{roleLabel}} registration could not be approved: {{reason}}',
+    bodyHi:
+      'नमस्ते {{name}}, आपका {{roleLabel}} आवेदन स्वीकृत नहीं हो सका: {{reason}}',
+  },
 };
 
 export type NotificationEnabledMap = Record<NotificationEventType, boolean>;
@@ -294,6 +334,8 @@ export function createDefaultEnabledMap(): NotificationEnabledMap {
     WASTE_PICKUP: true,
     WASTE_RECEIVED: true,
     WEIGHT_MISMATCH: true,
+    ACCOUNT_APPROVED: true,
+    ACCOUNT_REJECTED: true,
   };
 }
 

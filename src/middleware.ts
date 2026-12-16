@@ -4,7 +4,13 @@ import {
   verifySessionToken,
   type MealoSessionPayload,
 } from '@/lib/auth/sessionToken';
-import { getRoleHomePath, isRouteAllowedForRole } from '@/lib/domain/auth';
+import {
+  getRoleHomePath,
+  isAccountBlocked,
+  isAccountPending,
+  isAccountRejected,
+  isRouteStatusAuthorized,
+} from '@/lib/domain/auth';
 
 async function readVerifiedSession(
   req: NextRequest
@@ -19,8 +25,11 @@ async function readVerifiedSession(
 
   // Delegate signature verification to the Node runtime session endpoint when
   // an explicit SESSION_SECRET is not set in environment variables.
-  const port = req.nextUrl.port || process.env.PORT || '3000';
-  const verifyUrl = `http://127.0.0.1:${port === '8080' ? '3000' : port}/api/auth/session?verify=1`;
+  const rawPort = req.nextUrl.port || process.env.PORT || '3000';
+  const internalPort = ['80', '443', '8080'].includes(rawPort)
+    ? '3000'
+    : rawPort;
+  const verifyUrl = `http://127.0.0.1:${internalPort}/api/auth/session?verify=1`;
   try {
     const res = await fetch(verifyUrl, {
       headers: {
@@ -62,14 +71,38 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (session.status === 'BLOCKED' || session.status === 'SUSPENDED') {
+  if (isAccountPending(session.status)) {
+    const pendingUrl = req.nextUrl.clone();
+    pendingUrl.pathname = '/login';
+    pendingUrl.searchParams.set('pending', '1');
+    return NextResponse.redirect(pendingUrl);
+  }
+
+  if (isAccountRejected(session.status)) {
+    const rejectedUrl = req.nextUrl.clone();
+    rejectedUrl.pathname = '/login';
+    rejectedUrl.searchParams.set('rejected', '1');
+    return NextResponse.redirect(rejectedUrl);
+  }
+
+  if (isAccountBlocked(session.status)) {
     const blockedUrl = req.nextUrl.clone();
     blockedUrl.pathname = '/login';
     blockedUrl.searchParams.set('blocked', '1');
     return NextResponse.redirect(blockedUrl);
   }
 
-  if (!isRouteAllowedForRole(session.role, pathname)) {
+  if (
+    (session.role === 'staff' || session.role === 'collector') &&
+    session.status !== 'approved'
+  ) {
+    const pendingUrl = req.nextUrl.clone();
+    pendingUrl.pathname = '/login';
+    pendingUrl.searchParams.set('pending', '1');
+    return NextResponse.redirect(pendingUrl);
+  }
+
+  if (!isRouteStatusAuthorized(session.role, session.status, pathname)) {
     const redirectUrl = req.nextUrl.clone();
     redirectUrl.pathname = getRoleHomePath(session.role);
     redirectUrl.searchParams.set('denied', '1');
@@ -81,9 +114,13 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
+    '/student',
     '/student/:path*',
+    '/staff',
     '/staff/:path*',
+    '/collector',
     '/collector/:path*',
+    '/admin',
     '/admin/:path*',
   ],
 };

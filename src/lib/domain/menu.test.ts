@@ -143,10 +143,10 @@ describe('Menu Filtering & Availability', () => {
     assert.equal(getPrepTypeBadgeLabel('C'), 'Batch');
     assert.equal(getPrepTypeBadgeLabel('D'), 'Advance');
 
-    assert.equal(getPreBookingLabel('no'), 'No pre-booking needed');
-    assert.equal(getPreBookingLabel('optional'), 'Pre-book optional');
-    assert.equal(getPreBookingLabel('recommended'), 'Pre-book recommended');
-    assert.equal(getPreBookingLabel('required'), 'Pre-book required');
+    assert.equal(getPreBookingLabel('no'), 'Instant counter item');
+    assert.equal(getPreBookingLabel('optional'), 'Made fresh to order');
+    assert.equal(getPreBookingLabel('recommended'), 'Popular · Order early');
+    assert.equal(getPreBookingLabel('required'), 'Advance booking only');
 
     assert.equal(
       slugifyMenuItemId('Biscuits / Packaged Snacks'),

@@ -13,8 +13,8 @@ import {
   renderBilingualNotification,
 } from './notifications';
 
-test('defines all 12 required Phase 7 notification events with bilingual templates', () => {
-  assert.equal(NOTIFICATION_EVENT_TYPES.length, 12);
+test('defines all 14 notification events with bilingual templates', () => {
+  assert.equal(NOTIFICATION_EVENT_TYPES.length, 14);
   for (const evt of NOTIFICATION_EVENT_TYPES) {
     const tpl = DEFAULT_NOTIFICATION_TEMPLATES[evt];
     assert.ok(tpl.titleEn.length > 0, `Missing EN title for ${evt}`);

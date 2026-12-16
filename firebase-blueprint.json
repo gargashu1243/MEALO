@@ -17,16 +17,41 @@
           "enum": ["student", "staff", "collector", "admin"],
           "description": "Assigned role"
         },
+        "requestedRole": {
+          "type": "string",
+          "enum": ["student", "staff", "collector"],
+          "description": "Self-requested role at registration"
+        },
         "displayName": {
           "type": "string",
           "minLength": 2,
           "maxLength": 80,
           "description": "Display name"
         },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Account email address"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Contact phone number"
+        },
         "status": {
           "type": "string",
-          "enum": ["ACTIVE", "BLOCKED", "SUSPENDED", "PENDING"],
-          "description": "Account status"
+          "enum": [
+            "approved",
+            "pending",
+            "rejected",
+            "blocked",
+            "ACTIVE",
+            "BLOCKED",
+            "SUSPENDED",
+            "PENDING"
+          ],
+          "description": "Account approval/access status"
         },
         "preferredLang": {
           "type": "string",
@@ -75,6 +100,31 @@
         "mustChangePassword": {
           "type": "boolean",
           "description": "True until staff/collector replaces initial temporary password"
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Admin rejection reason for declined signup requests"
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Admin approval timestamp"
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Admin UID who approved the account"
+        },
+        "rejectedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Admin rejection timestamp"
+        },
+        "rejectedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Admin UID who rejected the account"
         },
         "createdAt": {
           "type": "string",
@@ -171,7 +221,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["ACTIVE", "BLOCKED"]
+          "enum": ["approved", "blocked", "ACTIVE", "BLOCKED"]
         },
         "ecoPoints": {
           "type": "integer"
@@ -225,6 +275,10 @@
           "format": "email",
           "maxLength": 254
         },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
         "department": {
           "type": "string",
           "minLength": 2,
@@ -235,7 +289,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["ACTIVE", "BLOCKED"]
+          "enum": ["approved", "blocked", "ACTIVE", "BLOCKED"]
         },
         "mustChangePassword": {
           "type": "boolean"
@@ -295,6 +349,10 @@
           "format": "email",
           "maxLength": 254
         },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
         "zone": {
           "type": "string",
           "minLength": 2,
@@ -305,7 +363,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["ACTIVE", "BLOCKED"]
+          "enum": ["approved", "blocked", "ACTIVE", "BLOCKED"]
         },
         "mustChangePassword": {
           "type": "boolean"
@@ -879,6 +937,9 @@
         "cancelReason": {
           "type": "string",
           "maxLength": 240
+        },
+        "isDemo": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -924,7 +985,9 @@
             "DELAY",
             "WASTE_PICKUP",
             "WASTE_RECEIVED",
-            "WEIGHT_MISMATCH"
+            "WEIGHT_MISMATCH",
+            "ACCOUNT_APPROVED",
+            "ACCOUNT_REJECTED"
           ]
         },
         "targetRole": {
@@ -986,6 +1049,9 @@
         "readAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "isDemo": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -1081,6 +1147,9 @@
           "type": "string",
           "enum": ["student", "staff", "collector", "admin"]
         },
+        "isDemo": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1146,6 +1215,9 @@
         "zeroWasteBonusCount": {
           "type": "integer"
         },
+        "isDemo": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -1209,6 +1281,8 @@
             "STAFF_INVITE_CLAIMED",
             "STAFF_ACCOUNT_CREATED",
             "COLLECTOR_ACCOUNT_CREATED",
+            "ACCOUNT_APPROVED",
+            "ACCOUNT_REJECTED",
             "STUDENT_REGISTERED",
             "USER_STATUS_CHANGED",
             "WASTE_LOGGED",
@@ -1245,6 +1319,10 @@
           "type": "string",
           "maxLength": 400
         },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
         "beforeStatus": {
           "type": "string",
           "maxLength": 64
@@ -1260,6 +1338,9 @@
         "newValue": {
           "type": "string",
           "maxLength": 400
+        },
+        "isDemo": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -1636,6 +1717,9 @@
           "type": "string",
           "format": "date-time"
         },
+        "isDemo": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1715,6 +1799,7 @@
         "balanceAfter": { "type": "number" },
         "referenceId": { "type": "string", "maxLength": 128 },
         "description": { "type": "string", "maxLength": 240 },
+        "isDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -1763,6 +1848,7 @@
         "tokenNumber": { "type": "string", "maxLength": 24 },
         "gatewayOrderId": { "type": "string", "maxLength": 128 },
         "gatewayPaymentId": { "type": "string", "maxLength": 128 },
+        "isDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1813,6 +1899,7 @@
           "type": "string",
           "enum": ["student", "staff", "collector", "admin"]
         },
+        "isDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1874,6 +1961,7 @@
         "reviewedByName": { "type": "string", "maxLength": 80 },
         "reviewedAt": { "type": "string", "format": "date-time" },
         "adminNote": { "type": "string", "maxLength": 240 },
+        "isDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1913,7 +2001,9 @@
             "DELAY",
             "WASTE_PICKUP",
             "WASTE_RECEIVED",
-            "WEIGHT_MISMATCH"
+            "WEIGHT_MISMATCH",
+            "ACCOUNT_APPROVED",
+            "ACCOUNT_REJECTED"
           ]
         },
         "targetRole": {
@@ -1937,6 +2027,7 @@
         "lastError": { "type": "string", "maxLength": 240 },
         "nextRetryAt": { "type": "string", "format": "date-time" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -2009,6 +2100,7 @@
         },
         "readyAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" },
+        "isDemo": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orderId", "tokenNumber", "mode", "status", "readyAt", "updatedAt"]
@@ -2058,6 +2150,37 @@
         "totalOrders",
         "readyOrdersCount",
         "totalReadyMinutes",
+        "updatedAt"
+      ]
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "Student meal rating (1-5 stars + optional feedback) for a picked-up order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tokenNumber": { "type": "string", "maxLength": 24 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "itemIds": { "type": "array", "items": { "type": "string" } },
+        "itemNames": { "type": "array", "items": { "type": "string" } },
+        "stars": { "type": "integer" },
+        "comment": { "type": "string", "maxLength": 300 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "tokenNumber",
+        "userId",
+        "studentName",
+        "itemIds",
+        "itemNames",
+        "stars",
+        "createdAt",
         "updatedAt"
       ]
     }
@@ -2182,6 +2305,10 @@
     "/public_metrics/{metricId}": {
       "schema": { "$ref": "#/entities/PublicMetrics" },
       "description": "Zero-PII aggregate counters for public landing statistics"
+    },
+    "/ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/Rating" },
+      "description": "Student meal ratings linked to picked-up orders"
     }
   }
 }

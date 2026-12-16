@@ -7,7 +7,7 @@ import { AnnouncementBanner } from '@/components/common/AnnouncementBanner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { StaffDashboard } from '@/components/staff/StaffDashboard';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import { getRoleHomePath, isAccountPending } from '@/lib/domain/auth';
 import { fetchRoleProfile } from '@/lib/firebase/authService';
 import type { StaffDoc } from '@/types/firestore';
 
@@ -26,6 +26,10 @@ export default function StaffPortalPage() {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
       return;
     }
+    if (profile.status !== 'approved') {
+      router.replace(isAccountPending(profile.status) ? '/login?pending=1' : '/login?denied=1');
+      return;
+    }
 
     fetchRoleProfile<StaffDoc>('staff', profile.uid)
       .then((doc) => setStaffDoc(doc))
@@ -39,7 +43,7 @@ export default function StaffPortalPage() {
         id="main-content"
         className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8"
       >
-        {!authReady || !user || !profile || profile.role !== 'staff' ? (
+        {!authReady || !user || !profile || profile.role !== 'staff' || profile.status !== 'approved' ? (
           <div className="space-y-6">
             <Skeleton className="h-36 w-full" />
             <Skeleton className="h-16 w-full" />

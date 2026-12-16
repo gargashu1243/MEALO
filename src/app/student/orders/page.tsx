@@ -6,7 +6,7 @@ import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { StudentOrdersTracker } from '@/components/student/StudentOrdersTracker';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import { getRoleHomePath, isAccountApproved } from '@/lib/domain/auth';
 
 export default function StudentOrdersPage() {
   const router = useRouter();
@@ -18,7 +18,7 @@ export default function StudentOrdersPage() {
       router.replace('/login?redirect=/student/orders');
       return;
     }
-    if (profile.role !== 'student') {
+    if (profile.role !== 'student' || !isAccountApproved(profile.status)) {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
     }
   }, [authReady, user, profile, router]);
@@ -27,7 +27,7 @@ export default function StudentOrdersPage() {
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-        {!authReady || !user || !profile || profile.role !== 'student' ? (
+        {!authReady || !user || !profile || profile.role !== 'student' || !isAccountApproved(profile.status) ? (
           <div className="space-y-4">
             <Skeleton className="h-24 w-full" />
             <Skeleton className="h-80 w-full" />

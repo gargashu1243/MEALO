@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getQrSigningSecret } from '@/lib/auth/qrSecret';
+import { isAccountApproved } from '@/lib/domain/auth';
 import {
   resolveUserAccessFromFirestore,
   verifyFirebaseIdToken,
@@ -43,9 +44,9 @@ export async function POST(req: NextRequest) {
     const idToken = match[1];
     const claims = await verifyFirebaseIdToken(idToken);
     const access = await resolveUserAccessFromFirestore(idToken, claims);
-    if (!access || access.status !== 'ACTIVE') {
+    if (!access || !isAccountApproved(access.status)) {
       return NextResponse.json(
-        { error: 'Active account required to initiate Razorpay payment.' },
+        { error: 'Approved account required to initiate Razorpay payment.' },
         { status: 403 }
       );
     }

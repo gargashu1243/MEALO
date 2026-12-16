@@ -169,7 +169,7 @@ export function NotificationBell({
     const evaluateReminders = () => {
       const now = Date.now();
       for (const ord of studentOrders) {
-        if (ord.mode !== 'PRE_ORDER' || !ord.slotStartTime) continue;
+        if (ord.mode !== 'ADVANCE' || !ord.neededByTime) continue;
         if (
           ord.status !== 'PLACED' &&
           ord.status !== 'ACCEPTED' &&
@@ -177,12 +177,10 @@ export function NotificationBell({
         ) {
           continue;
         }
-        const diffMs = ord.slotStartTime.toMillis() - now;
+        const diffMs = ord.neededByTime.toMillis() - now;
         if (diffMs > 0 && diffMs <= 10.5 * 60_000 && !reminderSentRef.current.has(ord.id)) {
           reminderSentRef.current.add(ord.id);
-          const slotWindow = ord.slotEndTime
-            ? `${formatSlotTime(ord.slotStartTime)}–${formatSlotTime(ord.slotEndTime)}`
-            : formatSlotTime(ord.slotStartTime);
+          const neededTimeText = formatSlotTime(ord.neededByTime);
           void emitNotificationEvent({
             eventType: 'PICKUP_REMINDER_10M',
             actorUid: uid,
@@ -196,7 +194,7 @@ export function NotificationBell({
             dedupeKey: `rem10-${ord.id}`,
             variables: {
               tokenNumber: ord.tokenNumber,
-              slotTime: slotWindow,
+              slotTime: neededTimeText,
             },
           });
         }

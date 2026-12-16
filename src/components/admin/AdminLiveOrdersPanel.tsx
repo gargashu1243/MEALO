@@ -53,14 +53,6 @@ const FLOW_STAGES: Array<{ key: OrderStatus; label: string }> = [
   { key: 'PICKED_UP', label: 'Picked Up' },
 ];
 
-function formatClock(ts?: { toDate: () => Date }): string {
-  if (!ts?.toDate) return '—';
-  return ts.toDate().toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 function formatDateTime(ts?: { toDate: () => Date }): string {
   if (!ts?.toDate) return '—';
   return ts.toDate().toLocaleString([], {
@@ -190,7 +182,7 @@ export function AdminLiveOrdersPanel({
     return activeOrders.filter((o) => {
       if (bulkScope === 'INSTANT_ONLY') return o.mode === 'INSTANT';
       if (bulkScope === 'ADVANCE_ONLY') {
-        return o.mode === 'ADVANCE' || o.mode === 'PRE_ORDER';
+        return o.mode === 'ADVANCE';
       }
       if (bulkScope === 'SHIFT_1') return (o.shift ?? 1) === 1;
       if (bulkScope === 'SHIFT_2') return o.shift === 2;
@@ -428,7 +420,7 @@ export function AdminLiveOrdersPanel({
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex rounded-xl border border-[var(--mealo-border)] bg-[var(--mealo-cream)] p-1">
-              {(['ALL', 'INSTANT', 'ADVANCE', 'PRE_ORDER'] as ModeFilter[]).map((m) => (
+              {(['ALL', 'INSTANT', 'ADVANCE'] as ModeFilter[]).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -443,9 +435,7 @@ export function AdminLiveOrdersPanel({
                     ? 'All Modes'
                     : m === 'INSTANT'
                       ? 'Instant'
-                      : m === 'ADVANCE'
-                        ? 'Advance'
-                        : 'Legacy'}
+                      : 'Advance'}
                 </button>
               ))}
             </div>
@@ -507,18 +497,12 @@ export function AdminLiveOrdersPanel({
                       </span>
                       <span className="text-xs text-[var(--mealo-muted)] tabular-nums">
                         ·{' '}
-                        {order.mode === 'ADVANCE'
-                          ? 'Advance'
-                          : order.mode === 'PRE_ORDER'
-                            ? 'Advance (Legacy)'
-                            : 'Instant'}
+                        {order.mode === 'ADVANCE' ? 'Advance' : 'Instant'}
                         {order.neededByTime
                           ? ` (Needed by ${formatDateTime(order.neededByTime)})`
-                          : order.slotStartTime
-                            ? ` (${formatClock(order.slotStartTime)})`
-                            : order.etaMinMinutes
-                              ? ` (${order.etaMinMinutes}-${order.etaMaxMinutes ?? order.etaMinMinutes}m ETA)`
-                              : ''}
+                          : order.etaMinMinutes
+                            ? ` (${order.etaMinMinutes}-${order.etaMaxMinutes ?? order.etaMinMinutes}m ETA)`
+                            : ''}
                         {order.orderChannel === 'WALK_IN' ? ' · Walk-In' : ''}
                       </span>
                     </div>

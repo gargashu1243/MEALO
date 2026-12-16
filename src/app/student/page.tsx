@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Clock, GraduationCap, LogOut, QrCode, Utensils, Wallet } from 'lucide-react';
+import { Bell, Clock, GraduationCap, LogOut, QrCode, Utensils, Wallet } from 'lucide-react';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { AnnouncementBanner } from '@/components/common/AnnouncementBanner';
@@ -13,12 +13,26 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import {
+  formatAccountStatusLabel,
+  getRoleHomePath,
+  isAccountApproved,
+} from '@/lib/domain/auth';
 import { fetchRoleProfile } from '@/lib/firebase/authService';
 import { subscribeMenuItems } from '@/lib/firebase/menuService';
+import {
+  isNotificationUnreadForUser,
+  markNotificationRead,
+  subscribeNotificationsForUser,
+} from '@/lib/firebase/notificationService';
 import { subscribeStudentOrders } from '@/lib/firebase/orderService';
 import { subscribeStudentWallet } from '@/lib/firebase/walletService';
-import type { OrderDoc, StudentDoc, WalletDoc } from '@/types/firestore';
+import type {
+  NotificationDoc,
+  OrderDoc,
+  StudentDoc,
+  WalletDoc,
+} from '@/types/firestore';
 
 export default function StudentPortalPage() {
   const router = useRouter();
@@ -27,6 +41,7 @@ export default function StudentPortalPage() {
   const [wallet, setWallet] = useState<WalletDoc | null>(null);
   const [menuCount, setMenuCount] = useState<number>(0);
   const [orders, setOrders] = useState<OrderDoc[]>([]);
+  const [notifications, setNotifications] = useState<NotificationDoc[]>([]);
   const [loadingDoc, setLoadingDoc] = useState(true);
 
   useEffect(() => {
@@ -35,7 +50,7 @@ export default function StudentPortalPage() {
       router.replace('/login?redirect=/student');
       return;
     }
-    if (profile.role !== 'student') {
+    if (profile.role !== 'student' || !isAccountApproved(profile.status)) {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
       return;
     }
@@ -59,10 +74,16 @@ export default function StudentPortalPage() {
       setOrders,
       () => {}
     );
+    const unsubNotifs = subscribeNotificationsForUser(
+      profile.uid,
+      'student',
+      setNotifications
+    );
     return () => {
       unsubWallet();
       unsubMenu();
       unsubOrders();
+      unsubNotifs();
     };
   }, [authReady, user, profile, router]);
 
@@ -73,7 +94,7 @@ export default function StudentPortalPage() {
         id="main-content"
         className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8"
       >
-        {!authReady || !profile || profile.role !== 'student' ? (
+        {!authReady || !profile || profile.role !== 'student' || !isAccountApproved(profile.status) ? (
           <div className="space-y-6">
             <Skeleton className="h-28 w-full" />
             <div className="grid gap-4 sm:grid-cols-3">
@@ -106,7 +127,7 @@ export default function StudentPortalPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <Badge variant="success">{profile.status}</Badge>
+                  <Badge variant="success">{formatAccountStatusLabel(profile.status)}</Badge>
                   <Button asChild>
                     <Link href="/student/menu">
                       <Utensils className="h-4 w-4" />
@@ -270,6 +291,59 @@ export default function StudentPortalPage() {
               uid={profile.uid}
               storedEcoPoints={studentDoc?.ecoPoints ?? 0}
             />
+
+            <Card className="p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-[#FF8A3D]" />
+                  <h2 className="font-heading text-lg font-bold">
+                    Recent Notifications ({notifications.length})
+                  </h2>
+                </div>
+                <span className="text-xs text-[var(--mealo-muted)]">
+                  Order status, pickup alerts &amp; instant wallet refunds
+                </span>
+              </div>
+
+              {notifications.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--mealo-border)] p-6 text-center text-sm text-[var(--mealo-muted)]">
+                  No notifications yet. Order status updates and wallet refunds will appear here.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {notifications.slice(0, 5).map((notif) => {
+                    const unread = isNotificationUnreadForUser(notif, profile.uid);
+                    return (
+                      <button
+                        key={notif.id}
+                        type="button"
+                        onClick={async () => {
+                          await markNotificationRead(notif, profile.uid);
+                          if (notif.linkPath) router.push(notif.linkPath);
+                        }}
+                        className={`flex w-full items-start justify-between gap-3 rounded-xl border border-[var(--mealo-border)] p-3.5 text-left transition-colors ${
+                          unread
+                            ? 'bg-[#2F9E44]/8 hover:bg-[#2F9E44]/12'
+                            : 'bg-[var(--mealo-cream)] hover:bg-[var(--mealo-surface)]'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-sm font-bold text-[var(--mealo-charcoal)]">
+                            {notif.titleEn}
+                          </p>
+                          <p className="text-xs text-[var(--mealo-muted)]">
+                            {notif.bodyEn}
+                          </p>
+                        </div>
+                        {unread && (
+                          <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[#FF8A3D]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
 
             <NotificationPreferencesPanel uid={profile.uid} role="student" />
           </div>

@@ -9,8 +9,8 @@ test('signSessionToken and verifySessionToken accept valid non-expired token', a
     {
       uid: 'uid-123',
       role: 'admin',
-      status: 'ACTIVE',
-      email: 'gargashu148@gmail.com',
+      status: 'approved',
+      email: 'admin@campus.edu',
       exp: 2000,
     },
     SECRET
@@ -20,7 +20,7 @@ test('signSessionToken and verifySessionToken accept valid non-expired token', a
   assert.ok(verified);
   assert.equal(verified.uid, 'uid-123');
   assert.equal(verified.role, 'admin');
-  assert.equal(verified.status, 'ACTIVE');
+  assert.equal(verified.status, 'approved');
 });
 
 test('verifySessionToken rejects tampered payload or wrong secret or expired token', async () => {

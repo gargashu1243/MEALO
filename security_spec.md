@@ -1,9 +1,9 @@
 # Mealo — Security Specification & Payload-First TDD
 
 ## 1. Core Data Invariants
-1. **No Self-Promotion**: A user self-registering on `users/{uid}` and `students/{uid}` MUST have `role == 'student'`, `status == 'ACTIVE'`, `ecoPoints == 0`, and `uid == request.auth.uid`. Only verified Admin (`gargashu148@gmail.com` or `admins/{uid}`) may create `staff/{uid}` or `collectors/{uid}` accounts or elevate roles.
-2. **PII Isolation**: `email`, `collegeId`, `phone`, and `fcmTokens` live in `students/{uid}`, `staff/{uid}`, `collectors/{uid}`, and `users/{uid}/private/profile`, readable strictly by the document owner (`uid`) or an `admin`. `users/{uid}` contains non-PII role/status/shift metadata only.
-3. **Instant Block Enforcement**: Setting `status == 'BLOCKED'` on `users/{uid}` (and matching role collection doc) immediately fails `isActiveUser()`, revoking all student/staff/collector Firestore permissions synchronously.
+1. **No Self-Promotion & Pending Role Approval**: Self-registration on `users/{uid}` permits only `role in ['student', 'staff', 'collector']` (never `admin`). Student signups start with `status == 'approved'` (and `students/{uid}` with `ecoPoints == 0`). Staff and Eco Collector signups are created with `status == 'pending'` and are blocked from logging in or reading operational data until an Admin sets `status == 'approved'` and generates `STF-001` / `ECO-001`. Only an Admin (`request.auth.token.admin == true`, `users/{uid}` with `role == 'admin'`, or `admins/{uid}`) or a Cloud Function may modify `role` or `status`, or create `staff/{uid}` / `collectors/{uid}` records.
+2. **PII Isolation**: `email`, `collegeId`, `phone`, and `fcmTokens` live in `students/{uid}`, `staff/{uid}`, `collectors/{uid}`, and `users/{uid}/private/profile`, readable strictly by the document owner (`uid`) or an `admin`.
+3. **Instant Block & Pending Enforcement**: Setting `status == 'blocked'` (or `'pending'` / `'rejected'`) on `users/{uid}` fails `isActiveUser()`, `isStaff()`, and `isCollector()` (which strictly enforce `status == 'approved'`), revoking all student/staff/collector Firestore permissions synchronously.
 4. **Order Immutability**: After creation (`status == 'PLACED'`), an order's `items`, `totalAmount`, `userId`, `mode`, `slotId`, `tokenNumber`, `qrToken`, and `createdAt` can NEVER be modified or deleted.
 5. **Forward-Only Order Lifecycle + Strict 30s Staff Undo**:
    - Forward steps: `PLACED -> ACCEPTED -> PREPARING -> READY -> PICKED_UP`.
@@ -21,6 +21,7 @@
 14. **Zero-PII Counter Display Board (`/display`)**: `counter_display/{orderId}` contains non-PII token numbers, mode, and status only—no student names, UIDs, prices, or contact metadata. Unauthenticated kiosk monitors may read only `READY` tokens (`resource.data.status == 'READY'`).
 15. **Eco Collector `RECEIVED` Workflow, >10% Weight Audit & Photo Bounds**: Eco Collectors transition pickup requests to `RECEIVED` with destination (`COMPOST | VERMICOMPOST | GARDEN`), bin/tank QR code, actual kg/litres, and optional compressed image data URI strictly bounded to `<= 90000` bytes (`^data:image/(jpeg|jpg|png|webp);base64,...`). Any collector entry differing by `> 10%` from staff estimates logs `WEIGHT_MISMATCH_FLAGGED` and dispatches `WEIGHT_MISMATCH` alerts to both Admin and Staff.
 16. **Sustainability Aggregates & Anti-Inflation Eco-Points**: Students cannot self-inflate `ecoPoints` (`students/{uid}` locks `incoming().ecoPoints == existing().ecoPoints` for owners). Only verified order handover by active Staff (`+5` Instant / `+10` Pre-Order, capped `<= +25` per update) or Admin may credit student eco-points, and only Staff/Collectors/Admins may update `daily_eco_summaries/{date}`.
+17. **Student Ratings & Scoped `isDemo` Demo Lifecycle**: Students may submit or update `ratings/{ratingId}` only for their own `PICKED_UP` orders (`1..5` stars). Admins may seed demo operational records (`orders`, `payments`, `refunds`, `wallet_transactions`, `counter_display`, `waste_logs`, `waste_pickup_requests`, `daily_eco_summaries`, `ratings`, `notifications`, `notification_events`, `audit_logs`) strictly marked `isDemo == true` and may delete **only** `isDemo == true` documents—never `menu_items`, `users`, role profiles, or `canteen_settings`.
 
 ---
 
@@ -32,8 +33,8 @@
    - *Expected*: `PERMISSION_DENIED` (Tier 2 owner update only permits `displayName`, `preferredLang`, `avatarUrl`, `updatedAt`).
 3. **PII Scraping**: Authenticated student reads `users/{otherUid}/private/profile`.
    - *Expected*: `PERMISSION_DENIED` (only `isOwner(userId)` or `isAdmin()`).
-4. **Unverified Admin Spoof**: User with `email: 'gargashu148@gmail.com'` and `email_verified: false` attempts to create a `menu_item`.
-   - *Expected*: `PERMISSION_DENIED` (`isVerifiedUser()` requires `email_verified == true`).
+4. **Admin Claim / Account Spoof**: Unprivileged authenticated user without `admin: true` claim or `admins/{uid}` attempts to approve a pending staff account or create a `menu_item`.
+   - *Expected*: `PERMISSION_DENIED` (`isAdmin()` requires custom claim `admin == true` or verified admin record).
 5. **Order Price / Item Tampering**: Student updates their own `orders/{orderId}` with `{ totalAmount: 1, items: [...] }`.
    - *Expected*: `PERMISSION_DENIED` (immutable snapshot check rejects any mutation to `items` or `totalAmount`).
 6. **Student Self-Ready Bypass**: Student updates their `orders/{orderId}` from `PLACED` to `READY`.

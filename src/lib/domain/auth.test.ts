@@ -2,21 +2,41 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   generateRoleCode,
+  generateSequentialRoleCode,
   generateTemporaryPassword,
   getRoleHomePath,
+  isAccountApproved,
+  isAccountBlocked,
+  isAccountPending,
+  isAccountRejected,
   isRouteAllowedForRole,
+  isRouteStatusAuthorized,
   resolveLoginEmail,
+  validateSelfRegistration,
   validateStaffProvision,
   validateStudentRegistration,
 } from './auth';
 
-test('generateRoleCode prefixes STF- or COL- with 6 safe alphanumeric characters', () => {
+test('generateRoleCode prefixes STF- or ECO- with 6 safe alphanumeric characters', () => {
   const seed = new Uint8Array([0, 1, 2, 3, 4, 5]);
   const staffId = generateRoleCode('staff', seed);
   const collectorId = generateRoleCode('collector', seed);
 
   assert.match(staffId, /^STF-[A-Z0-9]{6}$/);
-  assert.match(collectorId, /^COL-[A-Z0-9]{6}$/);
+  assert.match(collectorId, /^ECO-[A-Z0-9]{6}$/);
+});
+
+test('generateSequentialRoleCode increments STF-001 and ECO-001 deterministically', () => {
+  assert.equal(generateSequentialRoleCode('staff', []), 'STF-001');
+  assert.equal(
+    generateSequentialRoleCode('staff', ['STF-001', 'STF-004', 'STF-DEMO01']),
+    'STF-005'
+  );
+  assert.equal(generateSequentialRoleCode('collector', []), 'ECO-001');
+  assert.equal(
+    generateSequentialRoleCode('collector', ['ECO-001', 'ECO-002', 'COL-99']),
+    'ECO-003'
+  );
 });
 
 test('generateTemporaryPassword enforces complexity and minimum 12 char length', () => {
@@ -32,8 +52,12 @@ test('generateTemporaryPassword enforces complexity and minimum 12 char length',
 
 test('resolveLoginEmail supports direct emails and generated staff/collector IDs', () => {
   assert.equal(
-    resolveLoginEmail('STF-AB12CD', 'staff'),
-    'stf-ab12cd@staff.mealo.app'
+    resolveLoginEmail('STF-001', 'staff'),
+    'stf-001@staff.mealo.app'
+  );
+  assert.equal(
+    resolveLoginEmail('ECO-002', 'collector'),
+    'eco-002@collector.mealo.app'
   );
   assert.equal(
     resolveLoginEmail('COL-99XY22', 'collector'),
@@ -45,7 +69,7 @@ test('resolveLoginEmail supports direct emails and generated staff/collector IDs
   );
 });
 
-test('role home routing and route access enforcement isolate portals strictly', () => {
+test('role home routing, approval status helpers, and route access enforcement isolate portals strictly', () => {
   assert.equal(getRoleHomePath('student'), '/student');
   assert.equal(getRoleHomePath('staff'), '/staff');
   assert.equal(getRoleHomePath('collector'), '/collector');
@@ -58,6 +82,54 @@ test('role home routing and route access enforcement isolate portals strictly', 
   assert.equal(isRouteAllowedForRole('collector', '/collector'), true);
   assert.equal(isRouteAllowedForRole('admin', '/admin'), true);
   assert.equal(isRouteAllowedForRole(null, '/student'), false);
+
+  assert.equal(isAccountApproved('approved'), true);
+  assert.equal(isAccountPending('pending'), true);
+  assert.equal(isAccountRejected('rejected'), true);
+  assert.equal(isAccountBlocked('blocked'), true);
+
+  assert.equal(isRouteStatusAuthorized('staff', 'pending', '/staff'), false);
+  assert.equal(isRouteStatusAuthorized('staff', 'approved', '/staff'), true);
+  assert.equal(isRouteStatusAuthorized('collector', 'pending', '/collector'), false);
+  assert.equal(isRouteStatusAuthorized('collector', 'approved', '/collector'), true);
+  assert.equal(isRouteStatusAuthorized('student', 'approved', '/student'), true);
+  assert.equal(isRouteStatusAuthorized('student', 'blocked', '/student'), false);
+});
+
+test('validateSelfRegistration allows only student/staff/collector and blocks admin', () => {
+  const adminAttempt = validateSelfRegistration({
+    role: 'admin' as unknown as 'student',
+    name: 'Test Admin',
+    email: 'test@campus.edu',
+    phone: '9876543210',
+    shift: 1,
+    collegeId: 'ADM123',
+    password: 'Password!123',
+  });
+  assert.equal(adminAttempt.valid, false);
+  assert.ok(adminAttempt.errors.role);
+
+  const staffOk = validateSelfRegistration({
+    role: 'staff',
+    name: 'Ramesh Verma',
+    email: 'ramesh@campus.edu',
+    phone: '9876543210',
+    shift: 1,
+    departmentOrZone: 'Main Kitchen Counter',
+    password: 'Password!123',
+  });
+  assert.equal(staffOk.valid, true);
+
+  const collectorOk = validateSelfRegistration({
+    role: 'collector',
+    name: 'Suresh Patel',
+    email: 'suresh@campus.edu',
+    phone: '9876543211',
+    shift: 2,
+    departmentOrZone: 'North Compost Yard',
+    password: 'Password!123',
+  });
+  assert.equal(collectorOk.valid, true);
 });
 
 test('validateStudentRegistration verifies name, collegeId, email, shift 1/2, phone, and password', () => {
@@ -95,6 +167,8 @@ test('validateStaffProvision validates staff/collector creation fields', () => {
     departmentOrZone: 'Compost Zone A',
     shift: 2,
     email: '',
+    tempPassword: 'TempPass!123',
+    requireTempPassword: true,
   });
   assert.equal(ok.valid, true);
 
@@ -104,9 +178,12 @@ test('validateStaffProvision validates staff/collector creation fields', () => {
     departmentOrZone: '',
     shift: 1,
     email: 'bad-email',
+    tempPassword: '123',
+    requireTempPassword: true,
   });
   assert.equal(bad.valid, false);
   assert.ok(bad.errors.name);
   assert.ok(bad.errors.departmentOrZone);
   assert.ok(bad.errors.email);
+  assert.ok(bad.errors.tempPassword);
 });

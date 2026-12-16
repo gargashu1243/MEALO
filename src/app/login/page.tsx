@@ -7,6 +7,7 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Clock3,
   KeyRound,
   Leaf,
   Loader2,
@@ -22,7 +23,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { getRoleHomePath, isRouteAllowedForRole } from '@/lib/domain/auth';
+import {
+  getRoleHomePath,
+  isRouteAllowedForRole,
+  PENDING_APPROVAL_MESSAGE,
+} from '@/lib/domain/auth';
 import { signInWithIdentifierAndPassword } from '@/lib/firebase/authService';
 import type { UserRole } from '@/types/firestore';
 
@@ -40,31 +45,31 @@ const ROLES: {
     desc: 'Order instantly with live queue ETAs or schedule advance Needed-by meals.',
     route: '/student',
     identifierLabel: 'College Email',
-    identifierPlaceholder: 'aarav@college.edu',
+    identifierPlaceholder: 'student@college.edu',
   },
   {
     id: 'staff',
     label: 'Kitchen Staff',
-    desc: 'Sign in with your Admin-provisioned Staff ID (STF-*) or email.',
+    desc: 'Sign in with your approved Staff ID (STF-001) or registered email.',
     route: '/staff',
     identifierLabel: 'Staff ID or Email',
-    identifierPlaceholder: 'STF-9K4X2M or kitchen email',
+    identifierPlaceholder: 'STF-001 or staff email',
   },
   {
     id: 'collector',
     label: 'Eco Collector',
-    desc: 'Sign in with your Admin-provisioned Collector ID (COL-*) or email.',
+    desc: 'Sign in with your approved Collector ID (ECO-001) or registered email.',
     route: '/collector',
     identifierLabel: 'Collector ID or Email',
-    identifierPlaceholder: 'COL-4R7W8P or collector email',
+    identifierPlaceholder: 'ECO-001 or collector email',
   },
   {
     id: 'admin',
     label: 'Admin',
-    desc: 'Create Staff & Collector IDs, block/unblock users, and audit operations.',
+    desc: 'Approve pending Staff & Collector requests, manage IDs, and audit operations.',
     route: '/admin',
     identifierLabel: 'Admin Email',
-    identifierPlaceholder: 'gargashu148@gmail.com',
+    identifierPlaceholder: 'admin@college.edu',
   },
 ];
 
@@ -96,7 +101,7 @@ function mapLoginError(err: unknown): string {
       return 'Invalid credentials. Check your ID/email and password.';
     }
     if (code === 'auth/operation-not-allowed') {
-      return 'Email/Password authentication is not yet enabled in Firebase Console (project utility-rune-4cb1c). Enable Email/Password in Authentication -> Sign-in method, or use Continue with Google.';
+      return 'Email/Password authentication is not yet enabled in Firebase Console. Enable Email/Password in Authentication -> Sign-in method, or use Continue with Google.';
     }
     if (code === 'auth/too-many-requests') {
       return 'Too many login attempts. Wait a moment before trying again.';
@@ -114,6 +119,8 @@ function LoginContent() {
   const initialRole = (searchParams.get('role') as UserRole) || 'student';
   const redirectParam = searchParams.get('redirect');
   const blockedParam = searchParams.get('blocked') === '1';
+  const pendingParam = searchParams.get('pending') === '1';
+  const rejectedParam = searchParams.get('rejected') === '1';
   const deniedParam = searchParams.get('denied') === '1';
 
   const [selectedRole, setSelectedRole] = useState<UserRole>(
@@ -129,6 +136,7 @@ function LoginContent() {
     profile,
     authReady,
     isBlocked,
+    accountGate,
     signInWithGoogle,
     logout,
     refreshProfile,
@@ -166,7 +174,7 @@ function LoginContent() {
     } catch (err) {
       const msg = mapLoginError(err);
       setFormError(msg);
-      toast.error('Sign in failed', { description: msg });
+      toast.error('Sign in blocked', { description: msg });
     } finally {
       setBusy(false);
     }
@@ -181,23 +189,31 @@ function LoginContent() {
         toast.success(`Signed in as ${loaded.displayName}`);
         router.replace(sanitizeRedirectPath(redirectParam, loaded.role));
       } else {
-        toast.info('Complete your student registration details to continue.');
+        toast.info('Complete your registration details to continue.');
         router.push('/register');
       }
     } catch (err) {
       const msg = mapLoginError(err);
       setFormError(msg);
-      toast.error('Authentication failed', { description: msg });
+      toast.error('Authentication blocked', { description: msg });
     } finally {
       setBusy(false);
     }
   };
 
   const renderRoleIcon = (roleId: UserRole) => {
-    if (roleId === 'admin') return <Shield className="mt-0.5 h-5 w-5 text-[#2F9E44]" />;
-    if (roleId === 'collector') return <Recycle className="mt-0.5 h-5 w-5 text-[#2F9E44]" />;
+    if (roleId === 'admin') {
+      return <Shield className="mt-0.5 h-5 w-5 text-[#2F9E44]" />;
+    }
+    if (roleId === 'collector') {
+      return <Recycle className="mt-0.5 h-5 w-5 text-[#2F9E44]" />;
+    }
     return <Utensils className="mt-0.5 h-5 w-5 text-[#FF8A3D]" />;
   };
+
+  const showPendingBanner = pendingParam || accountGate?.kind === 'pending';
+  const showRejectedBanner = rejectedParam || accountGate?.kind === 'rejected';
+  const showBlockedBanner = blockedParam || isBlocked || accountGate?.kind === 'blocked';
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
@@ -223,7 +239,31 @@ function LoginContent() {
           </CardHeader>
 
           <CardContent className="p-0">
-            {(blockedParam || isBlocked) && (
+            {showPendingBanner && (
+              <div
+                role="alert"
+                className="mb-5 flex items-start gap-2.5 rounded-2xl border border-[#F59E0B]/35 bg-[#F59E0B]/10 p-4 text-sm text-[#B45309] dark:text-[#FCD34D]"
+              >
+                <Clock3 className="mt-0.5 h-5 w-5 shrink-0" />
+                <span>{PENDING_APPROVAL_MESSAGE}</span>
+              </div>
+            )}
+
+            {showRejectedBanner && (
+              <div
+                role="alert"
+                className="mb-5 flex items-start gap-2.5 rounded-2xl border border-[#EF4444]/35 bg-[#EF4444]/10 p-4 text-sm text-[#B91C1C] dark:text-[#FCA5A5]"
+              >
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
+                <span>
+                  {accountGate?.kind === 'rejected' && accountGate.reason
+                    ? `Your account request was rejected: ${accountGate.reason}`
+                    : 'Your account request was rejected by a canteen administrator.'}
+                </span>
+              </div>
+            )}
+
+            {showBlockedBanner && (
               <div
                 role="alert"
                 className="mb-5 flex items-start gap-2.5 rounded-2xl border border-[#EF4444]/35 bg-[#EF4444]/10 p-4 text-sm text-[#B91C1C] dark:text-[#FCA5A5]"
@@ -242,22 +282,26 @@ function LoginContent() {
               >
                 <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
                 <span>
-                  That portal is restricted to a different role. Sign in with the appropriate account below.
+                  That portal is restricted to an approved account of a different role. Sign in with the appropriate account below.
                 </span>
               </div>
             )}
 
-            {redirectParam && !blockedParam && !deniedParam && (
-              <div
-                role="status"
-                className="mb-5 flex items-start gap-2.5 rounded-2xl border border-[#3B82F6]/30 bg-[#3B82F6]/10 p-4 text-sm text-[#1D4ED8] dark:text-[#93C5FD]"
-              >
-                <KeyRound className="mt-0.5 h-5 w-5 shrink-0" />
-                <span>
-                  Please sign in to continue to <strong>{redirectParam}</strong>.
-                </span>
-              </div>
-            )}
+            {redirectParam &&
+              !showBlockedBanner &&
+              !showPendingBanner &&
+              !showRejectedBanner &&
+              !deniedParam && (
+                <div
+                  role="status"
+                  className="mb-5 flex items-start gap-2.5 rounded-2xl border border-[#3B82F6]/30 bg-[#3B82F6]/10 p-4 text-sm text-[#1D4ED8] dark:text-[#93C5FD]"
+                >
+                  <KeyRound className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span>
+                    Please sign in to continue to <strong>{redirectParam}</strong>.
+                  </span>
+                </div>
+              )}
 
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {ROLES.map((r) => (
@@ -303,7 +347,7 @@ function LoginContent() {
                       Signed in as {user.email}
                     </p>
                     <p className="text-xs text-[var(--mealo-muted)]">
-                      Finish Student Self-Registration to unlock your Student portal.
+                      Finish registration to activate your Mealo account.
                     </p>
                   </div>
                 </div>
@@ -311,7 +355,12 @@ function LoginContent() {
                   <Button asChild size="sm">
                     <Link href="/register">Complete Registration</Link>
                   </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={logout}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={logout}
+                  >
                     Sign Out
                   </Button>
                 </div>
@@ -390,16 +439,16 @@ function LoginContent() {
 
             <div className="mt-6 flex flex-col items-center justify-between gap-2 border-t border-[var(--mealo-border)] pt-4 text-sm text-[var(--mealo-muted)] sm:flex-row">
               <span>
-                New student?{' '}
+                Need an account?{' '}
                 <Link
                   href="/register"
                   className="font-semibold text-[#2F9E44] hover:underline"
                 >
-                  Self-register with College ID
+                  Register as Student, Staff, or Eco Collector
                 </Link>
               </span>
               <span className="text-xs">
-                Staff & Collector IDs are issued by Admin
+                Staff &amp; Collector accounts require Admin approval
               </span>
             </div>
           </CardContent>
@@ -411,7 +460,9 @@ function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[var(--mealo-cream)]" />}>
+    <Suspense
+      fallback={<div className="min-h-screen bg-[var(--mealo-cream)]" />}
+    >
       <LoginContent />
     </Suspense>
   );

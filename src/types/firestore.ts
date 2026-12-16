@@ -1,7 +1,16 @@
 import type { Timestamp } from 'firebase/firestore';
 
 export type UserRole = 'student' | 'staff' | 'collector' | 'admin';
-export type AccountStatus = 'ACTIVE' | 'BLOCKED' | 'SUSPENDED' | 'PENDING';
+export type SelfRegistrationRole = 'student' | 'staff' | 'collector';
+export type AccountStatus =
+  | 'approved'
+  | 'pending'
+  | 'rejected'
+  | 'blocked'
+  | 'ACTIVE'
+  | 'BLOCKED'
+  | 'SUSPENDED'
+  | 'PENDING';
 export type CampusShift = 1 | 2;
 export type PrepType = 'A' | 'B' | 'C' | 'D';
 export type PreBookingType = 'no' | 'optional' | 'recommended' | 'required';
@@ -38,7 +47,10 @@ export interface SlotItemAvailability {
 export interface UserDoc {
   uid: string;
   role: UserRole;
+  requestedRole?: SelfRegistrationRole;
   displayName: string;
+  email?: string;
+  phone?: string;
   status: AccountStatus;
   preferredLang: 'en' | 'hi';
   staffCode?: string;
@@ -49,6 +61,11 @@ export interface UserDoc {
   avatarUrl?: string;
   ecoPoints?: number;
   mustChangePassword?: boolean;
+  rejectionReason?: string;
+  approvedAt?: Timestamp;
+  approvedBy?: string;
+  rejectedAt?: Timestamp;
+  rejectedBy?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -68,7 +85,7 @@ export interface StudentDoc {
   email: string;
   shift: CampusShift;
   phone: string;
-  status: 'ACTIVE' | 'BLOCKED';
+  status: AccountStatus;
   ecoPoints: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -79,9 +96,10 @@ export interface StaffDoc {
   staffId: string;
   name: string;
   email: string;
+  phone?: string;
   department: string;
   shift: CampusShift;
-  status: 'ACTIVE' | 'BLOCKED';
+  status: AccountStatus;
   mustChangePassword: boolean;
   createdBy: string;
   createdAt: Timestamp;
@@ -93,9 +111,10 @@ export interface CollectorDoc {
   collectorId: string;
   name: string;
   email: string;
+  phone?: string;
   zone: string;
   shift: CampusShift;
-  status: 'ACTIVE' | 'BLOCKED';
+  status: AccountStatus;
   mustChangePassword: boolean;
   createdBy: string;
   createdAt: Timestamp;
@@ -115,6 +134,7 @@ export interface AuditLogDoc {
   afterStatus?: string;
   oldValue?: string;
   newValue?: string;
+  isDemo?: boolean;
   createdAt: Timestamp;
 }
 
@@ -274,6 +294,7 @@ export interface OrderDoc {
   lastStatusChangedBy?: string;
   cancelledBy?: string;
   cancelReason?: string;
+  isDemo?: boolean;
 }
 
 export type PaymentHoldStatus = 'HELD' | 'COMPLETED' | 'RELEASED' | 'EXPIRED';
@@ -322,6 +343,7 @@ export interface WalletTransactionDoc {
   balanceAfter: number;
   referenceId: string;
   description: string;
+  isDemo?: boolean;
   createdAt: Timestamp;
 }
 
@@ -345,6 +367,7 @@ export interface PaymentDoc {
   tokenNumber?: string;
   gatewayOrderId?: string;
   gatewayPaymentId?: string;
+  isDemo?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -363,6 +386,7 @@ export interface RefundDoc {
   status: 'COMPLETED';
   processedBy: string;
   processedByRole: UserRole;
+  isDemo?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -386,6 +410,7 @@ export interface CancellationRequestDoc {
   reviewedByName?: string;
   reviewedAt?: Timestamp;
   adminNote?: string;
+  isDemo?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -443,6 +468,7 @@ export interface WasteLogDoc {
   loggedBy: string;
   loggedByName?: string;
   loggedByRole?: UserRole;
+  isDemo?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -475,6 +501,7 @@ export interface WastePickupRequestDoc {
   weightMismatchFlag?: boolean;
   receivedAt?: Timestamp;
   collectedAt?: Timestamp;
+  isDemo?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -492,6 +519,7 @@ export interface DailyEcoSummaryDoc {
   co2SavedKg: number;
   totalOrdersCompleted: number;
   zeroWasteBonusCount: number;
+  isDemo?: boolean;
   updatedAt: Timestamp;
 }
 
@@ -507,7 +535,9 @@ export type NotificationEventType =
   | 'DELAY'
   | 'WASTE_PICKUP'
   | 'WASTE_RECEIVED'
-  | 'WEIGHT_MISMATCH';
+  | 'WEIGHT_MISMATCH'
+  | 'ACCOUNT_APPROVED'
+  | 'ACCOUNT_REJECTED';
 
 export type NotificationTargetRole =
   | 'user'
@@ -550,6 +580,7 @@ export interface NotificationEventDoc {
   lastError?: string;
   nextRetryAt?: Timestamp;
   createdBy: string;
+  isDemo?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -571,6 +602,7 @@ export interface NotificationDoc {
   isRead: boolean;
   readByUids?: string[];
   readAt?: Timestamp;
+  isDemo?: boolean;
   createdAt: Timestamp;
 }
 
@@ -599,6 +631,7 @@ export interface CounterDisplayDoc {
   status: 'READY' | 'PICKED_UP' | 'CANCELLED' | 'EXPIRED';
   readyAt: Timestamp;
   expiresAt?: Timestamp;
+  isDemo?: boolean;
   updatedAt: Timestamp;
 }
 
@@ -618,4 +651,17 @@ export interface AnnouncementDoc {
   updatedAt: Timestamp;
 }
 
-
+export interface RatingDoc {
+  id: string;
+  orderId: string;
+  tokenNumber: string;
+  userId: string;
+  studentName: string;
+  itemIds: string[];
+  itemNames: string[];
+  stars: number;
+  comment?: string;
+  isDemo?: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}

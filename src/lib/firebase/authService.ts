@@ -25,22 +25,27 @@ import {
 } from 'firebase/firestore';
 import { auth, db, firebaseConfig } from '@/lib/firebase/client';
 import { handleFirestoreError, OperationType } from '@/lib/firebase/errors';
+import { emitNotificationEvent } from '@/lib/firebase/notificationService';
 import {
-  generateRoleCode,
+  generateSequentialRoleCode,
   generateTemporaryPassword,
+  getRoleHomePath,
+  PENDING_APPROVAL_MESSAGE,
   resolveLoginEmail,
+  validateSelfRegistration,
+  validateStaffProvision,
   type CampusShift,
 } from '@/lib/domain/auth';
 import type {
+  AccountStatus,
   AuditLogDoc,
   CollectorDoc,
+  SelfRegistrationRole,
   StaffDoc,
   StudentDoc,
   UserDoc,
   UserRole,
 } from '@/types/firestore';
-
-export const BOOTSTRAP_ADMIN_EMAIL = 'gargashu148@gmail.com';
 
 function createRandomId(prefix: string): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
@@ -62,7 +67,11 @@ export async function syncServerSessionCookie(user: FirebaseUser): Promise<{
   role?: UserRole;
   status?: string;
   blocked?: boolean;
+  pending?: boolean;
+  rejected?: boolean;
+  rejectionReason?: string;
   needsRegistration?: boolean;
+  error?: string;
 }> {
   const idToken = await user.getIdToken(true);
   const res = await fetch('/api/auth/session', {
@@ -72,7 +81,23 @@ export async function syncServerSessionCookie(user: FirebaseUser): Promise<{
   });
 
   if (res.status === 403) {
-    return { authenticated: false, blocked: true };
+    const errBody = (await res.json().catch(() => ({}))) as {
+      blocked?: boolean;
+      pending?: boolean;
+      rejected?: boolean;
+      rejectionReason?: string;
+      status?: string;
+      error?: string;
+    };
+    return {
+      authenticated: false,
+      blocked: Boolean(errBody.blocked),
+      pending: Boolean(errBody.pending),
+      rejected: Boolean(errBody.rejected),
+      rejectionReason: errBody.rejectionReason,
+      status: errBody.status,
+      error: errBody.error,
+    };
   }
   if (res.status === 404) {
     return { authenticated: false, needsRegistration: true };
@@ -92,63 +117,45 @@ export async function clearServerSessionCookie(): Promise<void> {
   await fetch('/api/auth/session', { method: 'DELETE' });
 }
 
-export async function bootstrapAdminRecordIfNeeded(
-  firebaseUser: FirebaseUser
-): Promise<UserDoc | null> {
-  if (
-    !firebaseUser.emailVerified ||
-    firebaseUser.email?.toLowerCase() !== BOOTSTRAP_ADMIN_EMAIL
-  ) {
-    return null;
-  }
-
-  const userRef = doc(db, 'users', firebaseUser.uid);
-  try {
-    const existing = await getDoc(userRef);
-    if (existing.exists()) {
-      return existing.data() as UserDoc;
-    }
-
-    const batch = writeBatch(db);
-    batch.set(userRef, {
-      uid: firebaseUser.uid,
-      role: 'admin',
-      displayName: firebaseUser.displayName || 'Canteen Admin',
-      status: 'ACTIVE',
-      preferredLang: 'en',
-      department: 'Administration',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'admins', firebaseUser.uid), {
-      uid: firebaseUser.uid,
-      email: firebaseUser.email,
-      grantedBy: 'system-bootstrap',
-      createdAt: serverTimestamp(),
-    });
-    await batch.commit();
-
-    const createdSnap = await getDoc(userRef);
-    return createdSnap.exists() ? (createdSnap.data() as UserDoc) : null;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}`);
-  }
-}
-
-export async function registerStudentAccount(params: {
+export async function registerAccount(params: {
+  role: SelfRegistrationRole;
   name: string;
-  collegeId: string;
   email: string;
-  shift: CampusShift;
   phone: string;
+  shift: CampusShift;
+  collegeId?: string;
+  departmentOrZone?: string;
   password?: string;
   preferredLang: 'en' | 'hi';
   existingUser?: FirebaseUser | null;
-}): Promise<{ uid: string; role: UserRole }> {
+}): Promise<{ uid: string; role: SelfRegistrationRole; status: AccountStatus }> {
+  const rawRole = params.role as string;
+  if (rawRole !== 'student' && rawRole !== 'staff' && rawRole !== 'collector') {
+    throw new Error('Admin accounts cannot be created from self-registration.');
+  }
+
+  const validation = validateSelfRegistration({
+    role: params.role,
+    name: params.name,
+    email: params.email,
+    phone: params.phone,
+    shift: params.shift,
+    collegeId: params.collegeId,
+    departmentOrZone: params.departmentOrZone,
+    password: params.password,
+    requirePassword: !params.existingUser,
+  });
+
+  if (!validation.valid) {
+    const firstErr = Object.values(validation.errors)[0];
+    throw new Error(firstErr || 'Please check your registration details.');
+  }
+
   const cleanName = params.name.trim();
-  const cleanCollegeId = params.collegeId.trim();
   const cleanEmail = params.email.trim().toLowerCase();
-  const cleanPhone = params.phone.trim();
+  const cleanPhone = params.phone.trim().replace(/[\s\-()]/g, '');
+  const cleanCollegeId = (params.collegeId ?? '').trim();
+  const cleanDeptOrZone = (params.departmentOrZone ?? '').trim();
 
   let firebaseUser = params.existingUser ?? null;
 
@@ -166,37 +173,80 @@ export async function registerStudentAccount(params: {
   }
 
   const uid = firebaseUser.uid;
+  const resolvedEmail = firebaseUser.email?.toLowerCase() || cleanEmail;
   const batch = writeBatch(db);
 
+  if (params.role === 'student') {
+    batch.set(doc(db, 'users', uid), {
+      uid,
+      role: 'student',
+      requestedRole: 'student',
+      displayName: cleanName,
+      email: resolvedEmail,
+      phone: cleanPhone,
+      status: 'approved',
+      preferredLang: params.preferredLang,
+      collegeId: cleanCollegeId,
+      shift: params.shift,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'students', uid), {
+      uid,
+      name: cleanName,
+      collegeId: cleanCollegeId,
+      email: resolvedEmail,
+      shift: params.shift,
+      phone: cleanPhone,
+      status: 'approved',
+      ecoPoints: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'users', uid, 'private', 'profile'), {
+      uid,
+      email: resolvedEmail,
+      collegeId: cleanCollegeId,
+      phone: cleanPhone,
+      fcmTokens: [],
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `students/${uid}`);
+    }
+
+    const synced = await syncServerSessionCookie(firebaseUser);
+    if (!synced.authenticated) {
+      throw new Error('Unable to activate student session.');
+    }
+
+    return { uid, role: 'student', status: 'approved' };
+  }
+
+  // Staff or Eco Collector: created as 'pending' and cannot log in until approved by Admin
   batch.set(doc(db, 'users', uid), {
     uid,
-    role: 'student',
+    role: params.role,
+    requestedRole: params.role,
     displayName: cleanName,
-    status: 'ACTIVE',
-    preferredLang: params.preferredLang,
-    collegeId: cleanCollegeId,
-    shift: params.shift,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'students', uid), {
-    uid,
-    name: cleanName,
-    collegeId: cleanCollegeId,
-    email: firebaseUser.email?.toLowerCase() || cleanEmail,
-    shift: params.shift,
+    email: resolvedEmail,
     phone: cleanPhone,
-    status: 'ACTIVE',
-    ecoPoints: 0,
+    status: 'pending',
+    preferredLang: params.preferredLang,
+    department: cleanDeptOrZone,
+    shift: params.shift,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 
   batch.set(doc(db, 'users', uid, 'private', 'profile'), {
     uid,
-    email: firebaseUser.email?.toLowerCase() || cleanEmail,
-    collegeId: cleanCollegeId,
+    email: resolvedEmail,
     phone: cleanPhone,
     fcmTokens: [],
     updatedAt: serverTimestamp(),
@@ -205,15 +255,13 @@ export async function registerStudentAccount(params: {
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `students/${uid}`);
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
   }
 
-  const synced = await syncServerSessionCookie(firebaseUser);
-  if (!synced.authenticated) {
-    throw new Error('Unable to activate student session.');
-  }
+  await clearServerSessionCookie().catch(() => undefined);
+  await signOut(auth).catch(() => undefined);
 
-  return { uid, role: 'student' };
+  return { uid, role: params.role, status: 'pending' };
 }
 
 export async function signInWithIdentifierAndPassword(params: {
@@ -232,17 +280,60 @@ export async function signInWithIdentifierAndPassword(params: {
   );
 
   const synced = await syncServerSessionCookie(cred.user);
+  if (synced.pending) {
+    await signOut(auth).catch(() => undefined);
+    throw new Error(PENDING_APPROVAL_MESSAGE);
+  }
+  if (synced.rejected) {
+    await signOut(auth).catch(() => undefined);
+    throw new Error(
+      synced.rejectionReason
+        ? `Your account request was rejected: ${synced.rejectionReason}`
+        : 'Your account request was rejected by an administrator.'
+    );
+  }
   if (synced.blocked) {
-    await signOut(auth);
+    await signOut(auth).catch(() => undefined);
     throw new Error('Your account has been blocked by an administrator.');
   }
   if (!synced.authenticated || !synced.role) {
+    await signOut(auth).catch(() => undefined);
     throw new Error(
-      'No Mealo profile found for this account. Students should register first.'
+      synced.error ||
+        'No Mealo profile found for this account. Please register first.'
     );
   }
 
   return { user: cred.user, role: synced.role };
+}
+
+async function getNextSequentialRoleCode(
+  role: 'staff' | 'collector'
+): Promise<string> {
+  const [usersSnap, roleSnap] = await Promise.all([
+    getDocs(query(collection(db, 'users'), limit(200))),
+    getDocs(
+      query(
+        collection(db, role === 'staff' ? 'staff' : 'collectors'),
+        limit(200)
+      )
+    ),
+  ]);
+
+  const codes: Array<string | undefined> = [];
+  for (const d of usersSnap.docs) {
+    const data = d.data() as Partial<UserDoc>;
+    codes.push(role === 'staff' ? data.staffCode : data.collectorCode);
+  }
+  for (const d of roleSnap.docs) {
+    if (role === 'staff') {
+      codes.push((d.data() as Partial<StaffDoc>).staffId);
+    } else {
+      codes.push((d.data() as Partial<CollectorDoc>).collectorId);
+    }
+  }
+
+  return generateSequentialRoleCode(role, codes);
 }
 
 export async function adminCreateStaffOrCollector(params: {
@@ -251,6 +342,8 @@ export async function adminCreateStaffOrCollector(params: {
   departmentOrZone: string;
   shift: CampusShift;
   email?: string;
+  phone?: string;
+  tempPassword?: string;
   actorUid: string;
 }): Promise<{
   uid: string;
@@ -258,10 +351,29 @@ export async function adminCreateStaffOrCollector(params: {
   loginEmail: string;
   tempPassword: string;
 }> {
-  const generatedId = generateRoleCode(params.role);
-  const tempPassword = generateTemporaryPassword(12);
+  const validation = validateStaffProvision({
+    role: params.role,
+    name: params.name,
+    departmentOrZone: params.departmentOrZone,
+    shift: params.shift,
+    email: params.email,
+    phone: params.phone,
+    tempPassword: params.tempPassword,
+  });
+
+  if (!validation.valid) {
+    const firstErr = Object.values(validation.errors)[0];
+    throw new Error(firstErr || 'Invalid staff/collector details.');
+  }
+
+  const generatedId = await getNextSequentialRoleCode(params.role);
+  const tempPassword =
+    params.tempPassword && params.tempPassword.trim().length >= 8
+      ? params.tempPassword.trim()
+      : generateTemporaryPassword(12);
   const cleanName = params.name.trim();
   const cleanDept = params.departmentOrZone.trim();
+  const cleanPhone = params.phone?.trim().replace(/[\s\-()]/g, '') || '';
   const loginEmail = params.email?.trim()
     ? params.email.trim().toLowerCase()
     : resolveLoginEmail(generatedId, params.role);
@@ -282,8 +394,11 @@ export async function adminCreateStaffOrCollector(params: {
   batch.set(doc(db, 'users', newUid), {
     uid: newUid,
     role: params.role,
+    requestedRole: params.role,
     displayName: cleanName,
-    status: 'ACTIVE',
+    email: loginEmail,
+    ...(cleanPhone ? { phone: cleanPhone } : {}),
+    status: 'approved',
     preferredLang: 'en',
     ...(params.role === 'staff'
       ? { staffCode: generatedId }
@@ -291,7 +406,17 @@ export async function adminCreateStaffOrCollector(params: {
     shift: params.shift,
     department: cleanDept,
     mustChangePassword: true,
+    approvedBy: params.actorUid,
+    approvedAt: serverTimestamp(),
     createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'users', newUid, 'private', 'profile'), {
+    uid: newUid,
+    email: loginEmail,
+    ...(cleanPhone ? { phone: cleanPhone } : {}),
+    fcmTokens: [],
     updatedAt: serverTimestamp(),
   });
 
@@ -301,9 +426,10 @@ export async function adminCreateStaffOrCollector(params: {
       staffId: generatedId,
       name: cleanName,
       email: loginEmail,
+      ...(cleanPhone ? { phone: cleanPhone } : {}),
       department: cleanDept,
       shift: params.shift,
-      status: 'ACTIVE',
+      status: 'approved',
       mustChangePassword: true,
       createdBy: params.actorUid,
       createdAt: serverTimestamp(),
@@ -315,9 +441,10 @@ export async function adminCreateStaffOrCollector(params: {
       collectorId: generatedId,
       name: cleanName,
       email: loginEmail,
+      ...(cleanPhone ? { phone: cleanPhone } : {}),
       zone: cleanDept,
       shift: params.shift,
-      status: 'ACTIVE',
+      status: 'approved',
       mustChangePassword: true,
       createdBy: params.actorUid,
       createdAt: serverTimestamp(),
@@ -336,8 +463,8 @@ export async function adminCreateStaffOrCollector(params: {
         : 'COLLECTOR_ACCOUNT_CREATED',
     targetCollection: params.role === 'staff' ? 'staff' : 'collectors',
     targetId: newUid,
-    summary: `Created ${params.role} account ${generatedId} (${cleanName})`,
-    afterStatus: 'ACTIVE',
+    summary: `Created approved ${params.role} account ${generatedId} (${cleanName})`,
+    afterStatus: 'approved',
     createdAt: serverTimestamp(),
   });
 
@@ -359,6 +486,179 @@ export async function adminCreateStaffOrCollector(params: {
   };
 }
 
+export async function adminApprovePendingUser(params: {
+  targetUser: UserDoc;
+  actorUid: string;
+}): Promise<{ generatedId: string }> {
+  const { targetUser, actorUid } = params;
+  const targetRole =
+    targetUser.requestedRole === 'collector' || targetUser.role === 'collector'
+      ? 'collector'
+      : targetUser.requestedRole === 'staff' || targetUser.role === 'staff'
+        ? 'staff'
+        : null;
+
+  if (!targetRole) {
+    throw new Error('Only pending Staff or Eco Collector accounts can be approved here.');
+  }
+
+  const generatedId =
+    targetRole === 'staff'
+      ? targetUser.staffCode || (await getNextSequentialRoleCode('staff'))
+      : targetUser.collectorCode ||
+        (await getNextSequentialRoleCode('collector'));
+
+  const cleanEmail =
+    targetUser.email?.trim().toLowerCase() ||
+    resolveLoginEmail(generatedId, targetRole);
+  const cleanDept =
+    targetUser.department?.trim() ||
+    (targetRole === 'staff' ? 'Main Counter' : 'Campus Zone');
+  const shift: CampusShift = targetUser.shift === 2 ? 2 : 1;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', targetUser.uid), {
+    role: targetRole,
+    status: 'approved',
+    ...(targetRole === 'staff'
+      ? { staffCode: generatedId }
+      : { collectorCode: generatedId }),
+    approvedAt: serverTimestamp(),
+    approvedBy: actorUid,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (targetRole === 'staff') {
+    batch.set(
+      doc(db, 'staff', targetUser.uid),
+      {
+        uid: targetUser.uid,
+        staffId: generatedId,
+        name: targetUser.displayName,
+        email: cleanEmail,
+        ...(targetUser.phone ? { phone: targetUser.phone } : {}),
+        department: cleanDept,
+        shift,
+        status: 'approved',
+        mustChangePassword: false,
+        createdBy: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } else {
+    batch.set(
+      doc(db, 'collectors', targetUser.uid),
+      {
+        uid: targetUser.uid,
+        collectorId: generatedId,
+        name: targetUser.displayName,
+        email: cleanEmail,
+        ...(targetUser.phone ? { phone: targetUser.phone } : {}),
+        zone: cleanDept,
+        shift,
+        status: 'approved',
+        mustChangePassword: false,
+        createdBy: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  const logId = createRandomId('aud');
+  batch.set(doc(db, 'audit_logs', logId), {
+    id: logId,
+    actorId: actorUid,
+    actorRole: 'admin',
+    action: 'ACCOUNT_APPROVED',
+    targetCollection: 'users',
+    targetId: targetUser.uid,
+    summary: `Approved ${targetRole} ${targetUser.displayName} with ID ${generatedId}`,
+    beforeStatus: targetUser.status,
+    afterStatus: 'approved',
+    newValue: generatedId,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+
+  await emitNotificationEvent({
+    eventType: 'ACCOUNT_APPROVED',
+    actorUid,
+    recipientUid: targetUser.uid,
+    targetRole: 'user',
+    variables: {
+      name: targetUser.displayName,
+      roleLabel: targetRole === 'staff' ? 'Kitchen Staff' : 'Eco Collector',
+      roleCode: generatedId,
+    },
+    linkPath: getRoleHomePath(targetRole),
+  });
+
+  return { generatedId };
+}
+
+export async function adminRejectPendingUser(params: {
+  targetUser: UserDoc;
+  reason: string;
+  actorUid: string;
+}): Promise<void> {
+  const { targetUser, reason, actorUid } = params;
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3 || cleanReason.length > 240) {
+    throw new Error('Provide a rejection reason (3–240 characters).');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', targetUser.uid), {
+    status: 'rejected',
+    rejectionReason: cleanReason,
+    rejectedAt: serverTimestamp(),
+    rejectedBy: actorUid,
+    updatedAt: serverTimestamp(),
+  });
+
+  const logId = createRandomId('aud');
+  batch.set(doc(db, 'audit_logs', logId), {
+    id: logId,
+    actorId: actorUid,
+    actorRole: 'admin',
+    action: 'ACCOUNT_REJECTED',
+    targetCollection: 'users',
+    targetId: targetUser.uid,
+    summary: `Rejected ${targetUser.role} signup for ${targetUser.displayName}`,
+    beforeStatus: targetUser.status,
+    afterStatus: 'rejected',
+    reason: cleanReason,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+
+  await emitNotificationEvent({
+    eventType: 'ACCOUNT_REJECTED',
+    actorUid,
+    recipientUid: targetUser.uid,
+    targetRole: 'user',
+    variables: {
+      name: targetUser.displayName,
+      reason: cleanReason,
+    },
+    linkPath: '/login',
+  });
+}
+
 export async function adminToggleUserBlocked(params: {
   targetUser: UserDoc;
   block: boolean;
@@ -369,7 +669,7 @@ export async function adminToggleUserBlocked(params: {
     throw new Error('Administrators cannot block their own active account.');
   }
 
-  const nextStatus = block ? 'BLOCKED' : 'ACTIVE';
+  const nextStatus: AccountStatus = block ? 'blocked' : 'approved';
   const prevStatus = targetUser.status;
 
   const batch = writeBatch(db);
@@ -429,15 +729,15 @@ export async function fetchAdminDirectory(): Promise<{
   try {
     const [usersSnap, studentsSnap, staffSnap, collectorsSnap, logsSnap] =
       await Promise.all([
-        getDocs(query(collection(db, 'users'), limit(100))),
-        getDocs(query(collection(db, 'students'), limit(100))),
-        getDocs(query(collection(db, 'staff'), limit(100))),
-        getDocs(query(collection(db, 'collectors'), limit(100))),
+        getDocs(query(collection(db, 'users'), limit(150))),
+        getDocs(query(collection(db, 'students'), limit(150))),
+        getDocs(query(collection(db, 'staff'), limit(150))),
+        getDocs(query(collection(db, 'collectors'), limit(150))),
         getDocs(
           query(
             collection(db, 'audit_logs'),
             orderBy('createdAt', 'desc'),
-            limit(30)
+            limit(40)
           )
         ),
       ]);

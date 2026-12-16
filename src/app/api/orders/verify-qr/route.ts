@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getQrSigningSecret } from '@/lib/auth/qrSecret';
 import { verifyQrToken } from '@/lib/auth/qrToken';
+import { isAccountApproved } from '@/lib/domain/auth';
 import {
   resolveUserAccessFromFirestore,
   verifyFirebaseIdToken,
@@ -23,15 +24,16 @@ export async function POST(req: NextRequest) {
     const claims = await verifyFirebaseIdToken(idToken);
     const access = await resolveUserAccessFromFirestore(idToken, claims);
 
-    if (
-      !access ||
-      access.status !== 'ACTIVE' ||
-      (access.role !== 'staff' && access.role !== 'admin')
-    ) {
+    const authorizedStaffOrAdmin =
+      access &&
+      ((access.role === 'staff' && access.status === 'approved') ||
+        (access.role === 'admin' && isAccountApproved(access.status)));
+
+    if (!authorizedStaffOrAdmin) {
       return NextResponse.json(
         {
           valid: false,
-          error: 'Active Staff or Admin account required to verify pickup QR tokens.',
+          error: 'Approved Staff or Admin account required to verify pickup QR tokens.',
         },
         { status: 403 }
       );

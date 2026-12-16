@@ -12,6 +12,7 @@ import {
   QrCode,
   Search,
   ShoppingBag,
+  Star,
   Trash2,
   UtensilsCrossed,
   X,
@@ -46,6 +47,10 @@ import {
 import { FALLBACK_MENU_ITEMS, subscribeMenuItems } from '@/lib/firebase/menuService';
 import { subscribeQueueState } from '@/lib/firebase/orderService';
 import {
+  buildItemRatingMap,
+  subscribeAllRatings,
+} from '@/lib/firebase/ratingService';
+import {
   DEFAULT_MANUAL_ACTIVE_LIMIT,
   resolveEffectiveQueueState,
 } from '@/lib/firebase/queueHelpers';
@@ -55,6 +60,7 @@ import {
   type MenuCategory,
   type MenuItemDoc,
   type QueueStateDoc,
+  type RatingDoc,
 } from '@/types/firestore';
 
 export function StudentMenuCatalog({
@@ -65,6 +71,7 @@ export function StudentMenuCatalog({
   const { locale } = useAppPreferences();
   const [liveItems, setLiveItems] = useState<MenuItemDoc[]>(FALLBACK_MENU_ITEMS);
   const [queueState, setQueueState] = useState<QueueStateDoc | null>(null);
+  const [ratings, setRatings] = useState<RatingDoc[]>([]);
   const [mountedNowMs, setMountedNowMs] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -116,11 +123,18 @@ export function StudentMenuCatalog({
       }
     );
 
+    const unsubscribeRatings = subscribeAllRatings((rows) => {
+      setRatings(rows);
+    });
+
     return () => {
       unsubscribeMenu();
       unsubscribeQueue();
+      unsubscribeRatings();
     };
   }, [isAuthenticated]);
+
+  const ratingMap = useMemo(() => buildItemRatingMap(ratings), [ratings]);
 
   const catalogItems: MenuItemDoc[] = liveItems;
 
@@ -375,7 +389,7 @@ export function StudentMenuCatalog({
             >
               <Clock className="h-3.5 w-3.5" />
               <span>
-                {locale === 'hi' ? 'प्री-बुक' : 'Pre-book'}
+                {locale === 'hi' ? 'अग्रिम ऑर्डर' : 'Advance Only'}
               </span>
             </button>
           </div>
@@ -577,6 +591,19 @@ export function StudentMenuCatalog({
                         ₹{item.price}
                       </span>
                     </div>
+
+                    {ratingMap[item.id] && (
+                      <div className="flex items-center gap-1 text-[11px] font-semibold text-[#B45309] dark:text-[#FBBF24]">
+                        <Star className="h-3.5 w-3.5 fill-[#FF8A3D] text-[#FF8A3D]" />
+                        <span className="tabular-nums">
+                          {ratingMap[item.id].average.toFixed(1)}
+                        </span>
+                        <span className="text-[var(--mealo-muted)] font-normal tabular-nums">
+                          ({ratingMap[item.id].count}{' '}
+                          {ratingMap[item.id].count === 1 ? 'rating' : 'ratings'})
+                        </span>
+                      </div>
+                    )}
 
                     {dishDesc && (
                       <p className="text-xs leading-relaxed text-[var(--mealo-muted)] line-clamp-2">

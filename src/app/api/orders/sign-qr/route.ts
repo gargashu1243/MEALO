@@ -5,6 +5,7 @@ import {
   generateUniqueTokenNumber,
   signQrToken,
 } from '@/lib/auth/qrToken';
+import { isAccountApproved } from '@/lib/domain/auth';
 import {
   resolveUserAccessFromFirestore,
   verifyFirebaseIdToken,
@@ -57,9 +58,9 @@ export async function POST(req: NextRequest) {
     const claims = await verifyFirebaseIdToken(idToken);
     const access = await resolveUserAccessFromFirestore(idToken, claims);
 
-    if (!access || access.status !== 'ACTIVE') {
+    if (!access || !isAccountApproved(access.status)) {
       return NextResponse.json(
-        { error: 'Active account required to generate order QR token.' },
+        { error: 'Approved account required to generate order QR token.' },
         { status: 403 }
       );
     }
@@ -67,7 +68,6 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       idempotencyKey?: unknown;
       mode?: unknown;
-      slotId?: unknown;
     };
 
     if (
@@ -80,11 +80,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (
-      body.mode !== 'INSTANT' &&
-      body.mode !== 'ADVANCE' &&
-      body.mode !== 'PRE_ORDER'
-    ) {
+    if (body.mode !== 'INSTANT' && body.mode !== 'ADVANCE') {
       return NextResponse.json(
         { error: 'Order mode must be INSTANT or ADVANCE.' },
         { status: 400 }
@@ -92,10 +88,6 @@ export async function POST(req: NextRequest) {
     }
 
     const mode: OrderMode = body.mode;
-    const slotId =
-      typeof body.slotId === 'string' && VALID_ID_RE.test(body.slotId)
-        ? body.slotId
-        : undefined;
 
     const cacheKey = `${claims.uid}:${body.idempotencyKey}`;
     const cache = getSignedOrderCache();
@@ -117,7 +109,6 @@ export async function POST(req: NextRequest) {
         userId: claims.uid,
         tokenNumber,
         mode,
-        slotId,
         iat: issuedAt,
       },
       getQrSigningSecret()

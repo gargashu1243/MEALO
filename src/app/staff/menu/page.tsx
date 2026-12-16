@@ -8,7 +8,7 @@ import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
 import { StaffMenuBoard } from '@/components/menu/StaffMenuBoard';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getRoleHomePath } from '@/lib/domain/auth';
+import { getRoleHomePath, isAccountPending } from '@/lib/domain/auth';
 
 export default function StaffMenuPage() {
   const router = useRouter();
@@ -22,6 +22,10 @@ export default function StaffMenuPage() {
     }
     if (profile.role !== 'staff') {
       router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+      return;
+    }
+    if (profile.status !== 'approved') {
+      router.replace(isAccountPending(profile.status) ? '/login?pending=1' : '/login?denied=1');
     }
   }, [authReady, user, profile, router]);
 
@@ -29,7 +33,7 @@ export default function StaffMenuPage() {
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">
       <Navbar />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-        {!authReady || !profile || profile.role !== 'staff' ? (
+        {!authReady || !profile || profile.role !== 'staff' || profile.status !== 'approved' ? (
           <div className="space-y-4">
             <Skeleton className="h-28 w-full" />
             <Skeleton className="h-64 w-full" />

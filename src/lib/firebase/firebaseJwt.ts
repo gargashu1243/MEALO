@@ -5,8 +5,6 @@ import type { AccountStatus, UserRole } from '@/types/firestore';
 const FIREBASE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
-const BOOTSTRAP_ADMIN_EMAIL = 'gargashu148@gmail.com';
-
 interface CertCache {
   certs: Record<string, string>;
   expiresAtMs: number;
@@ -41,6 +39,7 @@ export interface VerifiedFirebaseClaims {
   uid: string;
   email: string;
   emailVerified: boolean;
+  adminClaim: boolean;
   name?: string;
 }
 
@@ -66,6 +65,7 @@ export async function verifyFirebaseIdToken(
     iat?: number;
     email?: string;
     email_verified?: boolean;
+    admin?: boolean;
     name?: string;
   };
 
@@ -107,6 +107,7 @@ export async function verifyFirebaseIdToken(
     uid: payload.sub,
     email: typeof payload.email === 'string' ? payload.email : '',
     emailVerified: payload.email_verified === true,
+    adminClaim: payload.admin === true,
     name: typeof payload.name === 'string' ? payload.name : undefined,
   };
 }
@@ -118,6 +119,7 @@ interface FirestoreField {
 export interface ResolvedUserAccess {
   role: UserRole;
   status: AccountStatus;
+  rejectionReason?: string;
 }
 
 export async function resolveUserAccessFromFirestore(
@@ -134,22 +136,10 @@ export async function resolveUserAccessFromFirestore(
   });
 
   if (res.status === 404) {
-    if (
-      claims.emailVerified &&
-      claims.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL
-    ) {
-      return { role: 'admin', status: 'ACTIVE' };
-    }
     return null;
   }
 
   if (!res.ok) {
-    if (
-      claims.emailVerified &&
-      claims.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL
-    ) {
-      return { role: 'admin', status: 'ACTIVE' };
-    }
     throw new Error(`Firestore profile check failed (${res.status})`);
   }
 
@@ -160,6 +150,7 @@ export async function resolveUserAccessFromFirestore(
   const statusVal = docJson.fields?.status?.stringValue as
     | AccountStatus
     | undefined;
+  const rejectionReason = docJson.fields?.rejectionReason?.stringValue;
 
   if (!roleVal || !statusVal) {
     return null;
@@ -168,5 +159,6 @@ export async function resolveUserAccessFromFirestore(
   return {
     role: roleVal,
     status: statusVal,
+    ...(rejectionReason ? { rejectionReason } : {}),
   };
 }
