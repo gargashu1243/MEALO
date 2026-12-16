@@ -44,24 +44,41 @@ export default function StudentPortalPage() {
   const [notifications, setNotifications] = useState<NotificationDoc[]>([]);
   const [loadingDoc, setLoadingDoc] = useState(true);
 
+  const authUid = user?.uid;
+  const profileUid = profile?.uid;
+  const profileRole = profile?.role;
+  const profileStatus = profile?.status;
+
   useEffect(() => {
     if (!authReady) return;
-    if (!user || !profile) {
+    if (!authUid || !profileUid || !profileRole) {
       router.replace('/login?redirect=/student');
       return;
     }
-    if (profile.role !== 'student' || !isAccountApproved(profile.status)) {
-      router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+    if (profileRole !== 'student' || !isAccountApproved(profileStatus)) {
+      router.replace(`${getRoleHomePath(profileRole)}?denied=1`);
+    }
+  }, [authReady, authUid, profileUid, profileRole, profileStatus, router]);
+
+  useEffect(() => {
+    if (!profileUid || profileRole !== 'student' || !isAccountApproved(profileStatus)) {
       return;
     }
 
-    fetchRoleProfile<StudentDoc>('students', profile.uid)
-      .then((doc) => setStudentDoc(doc))
-      .catch(() => setStudentDoc(null))
-      .finally(() => setLoadingDoc(false));
+    let cancelled = false;
+    fetchRoleProfile<StudentDoc>('students', profileUid)
+      .then((doc) => {
+        if (!cancelled) setStudentDoc(doc);
+      })
+      .catch(() => {
+        if (!cancelled) setStudentDoc(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDoc(false);
+      });
 
     const unsubWallet = subscribeStudentWallet(
-      profile.uid,
+      profileUid,
       setWallet,
       () => {}
     );
@@ -70,22 +87,23 @@ export default function StudentPortalPage() {
       () => {}
     );
     const unsubOrders = subscribeStudentOrders(
-      profile.uid,
+      profileUid,
       setOrders,
       () => {}
     );
     const unsubNotifs = subscribeNotificationsForUser(
-      profile.uid,
+      profileUid,
       'student',
       setNotifications
     );
     return () => {
+      cancelled = true;
       unsubWallet();
       unsubMenu();
       unsubOrders();
       unsubNotifs();
     };
-  }, [authReady, user, profile, router]);
+  }, [profileUid, profileRole, profileStatus]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">

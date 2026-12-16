@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
   Droplets,
   Recycle,
+  RotateCw,
   Scale,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -21,8 +22,8 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  subscribeAllWasteLogs,
-  subscribeWastePickupRequests,
+  fetchAllWasteLogs,
+  fetchWastePickupRequests,
 } from '@/lib/firebase/wasteService';
 import type { WasteLogDoc, WastePickupRequestDoc } from '@/types/firestore';
 
@@ -32,26 +33,40 @@ export function AdminWasteMatchPanel() {
   const [pickups, setPickups] = useState<WastePickupRequestDoc[]>([]);
   const [wasteLogs, setWasteLogs] = useState<WasteLogDoc[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<MatchFilter>('ALL');
   const [previewPhoto, setPreviewPhoto] = useState<{
     title: string;
     src: string;
   } | null>(null);
 
-  useEffect(() => {
-    const unsubPickups = subscribeWastePickupRequests(
-      (rows) => {
-        setPickups(rows);
-        setLoading(false);
-      },
-      () => setLoading(false)
-    );
-    const unsubLogs = subscribeAllWasteLogs(100, setWasteLogs, () => {});
-    return () => {
-      unsubPickups();
-      unsubLogs();
-    };
+  const loadWasteMatchData = useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true);
+    setLoadError(null);
+    try {
+      const [pickupsRes, logsRes] = await Promise.allSettled([
+        fetchWastePickupRequests(60),
+        fetchAllWasteLogs(100),
+      ]);
+
+      const errors: string[] = [];
+      if (pickupsRes.status === 'fulfilled') setPickups(pickupsRes.value);
+      else errors.push(pickupsRes.reason instanceof Error ? pickupsRes.reason.message : 'Unable to load pickup requests.');
+
+      if (logsRes.status === 'fulfilled') setWasteLogs(logsRes.value);
+      else errors.push(logsRes.reason instanceof Error ? logsRes.reason.message : 'Unable to load waste logs.');
+
+      if (errors.length > 0) setLoadError(errors[0]);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadWasteMatchData(false);
+  }, [loadWasteMatchData]);
 
   const stats = useMemo(() => {
     const received = pickups.filter(
@@ -126,6 +141,31 @@ export function AdminWasteMatchPanel() {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-4 py-3 text-sm text-[#92400E] dark:text-[#FCD34D]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Could not load all waste reconciliation records ({loadError}).
+              Ensure the latest Firestore security rules are published.
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={() => void loadWasteMatchData(true)}
+          >
+            <RotateCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </Button>
+        </div>
+      )}
+
       {/* KPI Reconciliation Strip */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Card className="p-4">

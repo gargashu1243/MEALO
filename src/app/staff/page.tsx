@@ -16,25 +16,39 @@ export default function StaffPortalPage() {
   const { user, profile, authReady, logout, refreshProfile } = useFirebase();
   const [staffDoc, setStaffDoc] = useState<StaffDoc | null>(null);
 
+  const authUid = user?.uid;
+  const profileUid = profile?.uid;
+  const profileRole = profile?.role;
+  const profileStatus = profile?.status;
+
   useEffect(() => {
     if (!authReady) return;
-    if (!user || !profile) {
+    if (!authUid || !profileUid || !profileRole) {
       router.replace('/login?redirect=/staff');
       return;
     }
-    if (profile.role !== 'staff') {
-      router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+    if (profileRole !== 'staff') {
+      router.replace(`${getRoleHomePath(profileRole)}?denied=1`);
       return;
     }
-    if (profile.status !== 'approved') {
-      router.replace(isAccountPending(profile.status) ? '/login?pending=1' : '/login?denied=1');
+    if (profileStatus !== 'approved') {
+      router.replace(isAccountPending(profileStatus) ? '/login?pending=1' : '/login?denied=1');
       return;
     }
 
-    fetchRoleProfile<StaffDoc>('staff', profile.uid)
-      .then((doc) => setStaffDoc(doc))
-      .catch(() => setStaffDoc(null));
-  }, [authReady, user, profile, router]);
+    let cancelled = false;
+    fetchRoleProfile<StaffDoc>('staff', profileUid)
+      .then((doc) => {
+        if (!cancelled) setStaffDoc(doc);
+      })
+      .catch(() => {
+        if (!cancelled) setStaffDoc(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUid, profileUid, profileRole, profileStatus, router]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">

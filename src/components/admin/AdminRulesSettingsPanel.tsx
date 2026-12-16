@@ -17,7 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DEFAULT_MANUAL_ACTIVE_LIMIT } from '@/lib/firebase/queueHelpers';
 import {
   adminSaveRulesSettings,
-  subscribeCanteenSettings,
+  fetchCanteenSettings,
 } from '@/lib/firebase/slotService';
 import type { CanteenSettingsDoc } from '@/types/firestore';
 
@@ -47,8 +47,10 @@ export function AdminRulesSettingsPanel({
   const [emergencyOrdersPaused, setEmergencyOrdersPaused] = useState(false);
 
   useEffect(() => {
-    const unsubSettings = subscribeCanteenSettings(
-      (docData: CanteenSettingsDoc | null) => {
+    let cancelled = false;
+    void fetchCanteenSettings()
+      .then((docData: CanteenSettingsDoc | null) => {
+        if (cancelled) return;
         if (docData) {
           setDefaultBatchTimeMinutes(docData.defaultBatchTimeMinutes ?? 5);
           setManualActiveLimit(
@@ -68,11 +70,14 @@ export function AdminRulesSettingsPanel({
           setShift2End(docData.shift2End ?? '17:40');
           setEmergencyOrdersPaused(Boolean(docData.emergencyOrdersPaused));
         }
-        setLoading(false);
-      },
-      () => setLoading(false)
-    );
-    return () => unsubSettings();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {

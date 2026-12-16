@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarDays,
   CheckCircle2,
   Loader2,
   Receipt,
   RefreshCcw,
+  RotateCw,
   Search,
   ShieldAlert,
   Wallet,
@@ -21,9 +23,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { buildDailyCollectionRows } from '@/lib/export/adminReports';
 import {
   adminReviewCancellationRequest,
-  subscribeAllCancellationRequests,
-  subscribeAllPayments,
-  subscribeAllRefunds,
+  fetchAllCancellationRequests,
+  fetchAllPayments,
+  fetchAllRefunds,
 } from '@/lib/firebase/walletService';
 import type {
   CancellationRequestDoc,
@@ -56,6 +58,8 @@ export function AdminFinanceAndCancellationsPanel({
   const [payments, setPayments] = useState<PaymentDoc[]>([]);
   const [refunds, setRefunds] = useState<RefundDoc[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AdminFinanceTab>('approvals');
   const [paymentStatusFilter, setPaymentStatusFilter] =
     useState<PaymentStatusFilter>('ALL');
@@ -63,22 +67,38 @@ export function AdminFinanceAndCancellationsPanel({
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [busyReqId, setBusyReqId] = useState<string | null>(null);
 
-  useEffect(() => {
-    const unsubReqs = subscribeAllCancellationRequests(
-      (rows) => {
-        setRequests(rows);
-        setLoaded(true);
-      },
-      () => setLoaded(true)
-    );
-    const unsubPays = subscribeAllPayments(setPayments, () => {});
-    const unsubRefs = subscribeAllRefunds(setRefunds, () => {});
-    return () => {
-      unsubReqs();
-      unsubPays();
-      unsubRefs();
-    };
+  const loadFinanceData = useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true);
+    setLoadError(null);
+    try {
+      const [reqsRes, paysRes, refsRes] = await Promise.allSettled([
+        fetchAllCancellationRequests(120),
+        fetchAllPayments(120),
+        fetchAllRefunds(120),
+      ]);
+
+      const errors: string[] = [];
+      if (reqsRes.status === 'fulfilled') setRequests(reqsRes.value);
+      else errors.push(reqsRes.reason instanceof Error ? reqsRes.reason.message : 'Unable to load cancellation requests.');
+
+      if (paysRes.status === 'fulfilled') setPayments(paysRes.value);
+      else errors.push(paysRes.reason instanceof Error ? paysRes.reason.message : 'Unable to load payments.');
+
+      if (refsRes.status === 'fulfilled') setRefunds(refsRes.value);
+      else errors.push(refsRes.reason instanceof Error ? refsRes.reason.message : 'Unable to load refunds.');
+
+      if (errors.length > 0) {
+        setLoadError(errors[0]);
+      }
+    } finally {
+      setLoaded(true);
+      setRefreshing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadFinanceData(false);
+  }, [loadFinanceData]);
 
   const pendingRequests = useMemo(
     () => requests.filter((r) => r.status === 'PENDING'),
@@ -176,6 +196,7 @@ export function AdminFinanceAndCancellationsPanel({
       } else {
         toast.info(`Cancellation request rejected for ${req.tokenNumber}.`);
       }
+      await loadFinanceData(true);
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Unable to process request.';
@@ -200,6 +221,31 @@ export function AdminFinanceAndCancellationsPanel({
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-4 py-3 text-sm text-[#92400E] dark:text-[#FCD34D]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Could not load all finance records ({loadError}). Ensure the latest
+              Firestore security rules are published.
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={() => void loadFinanceData(true)}
+          >
+            <RotateCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </Button>
+        </div>
+      )}
+
       {/* Finance KPI Cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <Card className="p-4">
@@ -289,14 +335,26 @@ export function AdminFinanceAndCancellationsPanel({
               </Button>
             </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--mealo-muted)]" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search token, student, reason..."
-                className="pl-9"
-              />
+            <div className="flex items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--mealo-muted)]" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search token, student, reason..."
+                  className="pl-9"
+                />
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={refreshing}
+                onClick={() => void loadFinanceData(true)}
+                aria-label="Refresh finance data"
+              >
+                <RotateCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              </Button>
             </div>
           </div>
         </CardHeader>

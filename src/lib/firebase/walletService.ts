@@ -3,6 +3,7 @@
 import {
   collection,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -159,6 +160,18 @@ export function subscribeAllPayments(
   );
 }
 
+export async function fetchAllPayments(
+  limitCount = 120
+): Promise<PaymentDoc[]> {
+  const snap = await getDocs(query(collection(db, 'payments'), limit(limitCount)));
+  const rows = snap.docs.map((d) => d.data() as PaymentDoc);
+  rows.sort(
+    (a, b) =>
+      (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+  );
+  return rows;
+}
+
 export function subscribeStudentRefunds(
   uid: string,
   onData: (refunds: RefundDoc[]) => void,
@@ -210,6 +223,18 @@ export function subscribeAllRefunds(
       else handleFirestoreError(err, OperationType.LIST, 'refunds');
     }
   );
+}
+
+export async function fetchAllRefunds(
+  limitCount = 120
+): Promise<RefundDoc[]> {
+  const snap = await getDocs(query(collection(db, 'refunds'), limit(limitCount)));
+  const rows = snap.docs.map((d) => d.data() as RefundDoc);
+  rows.sort(
+    (a, b) =>
+      (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+  );
+  return rows;
 }
 
 export function subscribeStudentCancellationRequests(
@@ -265,6 +290,20 @@ export function subscribeAllCancellationRequests(
         handleFirestoreError(err, OperationType.LIST, 'cancellation_requests');
     }
   );
+}
+
+export async function fetchAllCancellationRequests(
+  limitCount = 120
+): Promise<CancellationRequestDoc[]> {
+  const snap = await getDocs(
+    query(collection(db, 'cancellation_requests'), limit(limitCount))
+  );
+  const rows = snap.docs.map((d) => d.data() as CancellationRequestDoc);
+  rows.sort(
+    (a, b) =>
+      (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
+  );
+  return rows;
 }
 
 export async function rechargeWalletWithRazorpayTest(params: {

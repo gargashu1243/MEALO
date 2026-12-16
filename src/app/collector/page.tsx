@@ -34,25 +34,39 @@ export default function CollectorPortalPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [updatingPw, setUpdatingPw] = useState(false);
 
+  const authUid = user?.uid;
+  const profileUid = profile?.uid;
+  const profileRole = profile?.role;
+  const profileStatus = profile?.status;
+
   useEffect(() => {
     if (!authReady) return;
-    if (!user || !profile) {
+    if (!authUid || !profileUid || !profileRole) {
       router.replace('/login?redirect=/collector');
       return;
     }
-    if (profile.role !== 'collector') {
-      router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+    if (profileRole !== 'collector') {
+      router.replace(`${getRoleHomePath(profileRole)}?denied=1`);
       return;
     }
-    if (profile.status !== 'approved') {
-      router.replace(isAccountPending(profile.status) ? '/login?pending=1' : '/login?denied=1');
+    if (profileStatus !== 'approved') {
+      router.replace(isAccountPending(profileStatus) ? '/login?pending=1' : '/login?denied=1');
       return;
     }
 
-    fetchRoleProfile<CollectorDoc>('collectors', profile.uid)
-      .then((doc) => setCollectorDoc(doc))
-      .catch(() => setCollectorDoc(null));
-  }, [authReady, user, profile, router]);
+    let cancelled = false;
+    fetchRoleProfile<CollectorDoc>('collectors', profileUid)
+      .then((doc) => {
+        if (!cancelled) setCollectorDoc(doc);
+      })
+      .catch(() => {
+        if (!cancelled) setCollectorDoc(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUid, profileUid, profileRole, profileStatus, router]);
 
   const handlePasswordUpdate = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -14,16 +14,21 @@ export default function AdminMenuPage() {
   const router = useRouter();
   const { user, profile, authReady } = useFirebase();
 
+  const authUid = user?.uid;
+  const profileUid = profile?.uid;
+  const profileRole = profile?.role;
+  const profileStatus = profile?.status;
+
   useEffect(() => {
     if (!authReady) return;
-    if (!user || !profile) {
+    if (!authUid || !profileUid || !profileRole) {
       router.replace('/login?redirect=/admin/menu');
       return;
     }
-    if (profile.role !== 'admin' || !isAccountApproved(profile.status)) {
-      router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
+    if (profileRole !== 'admin' || !isAccountApproved(profileStatus)) {
+      router.replace(`${getRoleHomePath(profileRole)}?denied=1`);
     }
-  }, [authReady, user, profile, router]);
+  }, [authReady, authUid, profileUid, profileRole, profileStatus, router]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">

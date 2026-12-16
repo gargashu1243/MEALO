@@ -92,6 +92,8 @@ export function NotificationBell({
   const seenIdsRef = useRef<Set<string>>(new Set());
   const initialLoadedRef = useRef(false);
   const reminderSentRef = useRef<Set<string>>(new Set());
+  const isHiRef = useRef(isHi);
+  isHiRef.current = isHi;
 
   useEffect(() => {
     if (!uid || !role) {
@@ -117,8 +119,8 @@ export function NotificationBell({
       for (const row of rows) {
         if (!seenIdsRef.current.has(row.id)) {
           seenIdsRef.current.add(row.id);
-          const title = isHi ? row.titleHi : row.titleEn;
-          const body = isHi ? row.bodyHi : row.bodyEn;
+          const title = isHiRef.current ? row.titleHi : row.titleEn;
+          const body = isHiRef.current ? row.bodyHi : row.bodyEn;
           toast.message(title, { description: body });
 
           if (
@@ -141,6 +143,7 @@ export function NotificationBell({
       }
     });
 
+    let active = true;
     let unsubFcm = () => {};
     void subscribeForegroundFcmMessages((payload) => {
       const title = payload.notification?.title ?? payload.data?.titleEn;
@@ -149,14 +152,19 @@ export function NotificationBell({
         toast.info(title, { description: body });
       }
     }).then((cleanup) => {
-      unsubFcm = cleanup;
+      if (!active) {
+        cleanup();
+      } else {
+        unsubFcm = cleanup;
+      }
     });
 
     return () => {
+      active = false;
       unsub();
       unsubFcm();
     };
-  }, [uid, role, isHi]);
+  }, [uid, role]);
 
   // Background 10-minute pickup reminder watcher while student is signed in anywhere
   useEffect(() => {

@@ -15,12 +15,15 @@ export default function SustainabilityPage() {
   const router = useRouter();
   const { user, profile, authReady } = useFirebase();
 
+  const authUid = user?.uid;
+  const profileUid = profile?.uid;
+
   useEffect(() => {
     if (!authReady) return;
-    if (!user || !profile) {
+    if (!authUid || !profileUid) {
       router.replace('/login?redirect=/sustainability');
     }
-  }, [authReady, user, profile, router]);
+  }, [authReady, authUid, profileUid, router]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--mealo-cream)] text-[var(--mealo-charcoal)]">

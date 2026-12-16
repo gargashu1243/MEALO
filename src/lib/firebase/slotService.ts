@@ -2,6 +2,7 @@
 
 import {
   doc,
+  getDoc,
   onSnapshot,
   runTransaction,
   serverTimestamp,
@@ -48,6 +49,11 @@ export function subscribeCanteenSettings(
       }
     }
   );
+}
+
+export async function fetchCanteenSettings(): Promise<CanteenSettingsDoc | null> {
+  const snap = await getDoc(doc(db, 'canteen_settings', 'default'));
+  return snap.exists() ? (snap.data() as CanteenSettingsDoc) : null;
 }
 
 export interface RulesSettingsInput {

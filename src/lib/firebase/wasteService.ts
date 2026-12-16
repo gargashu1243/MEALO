@@ -3,6 +3,7 @@
 import {
   collection,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -167,6 +168,19 @@ export function subscribeAllWasteLogs(
   );
 }
 
+export async function fetchAllWasteLogs(
+  limitCount = 150
+): Promise<WasteLogDoc[]> {
+  const snap = await getDocs(
+    query(
+      collection(db, 'waste_logs'),
+      orderBy('createdAt', 'desc'),
+      limit(limitCount)
+    )
+  );
+  return snap.docs.map((d) => d.data() as WasteLogDoc);
+}
+
 export function subscribeDailyEcoSummaries(
   daysLimit = 30,
   onData: (summaries: DailyEcoSummaryDoc[]) => void,
@@ -195,6 +209,21 @@ export function subscribeDailyEcoSummaries(
   );
 }
 
+export async function fetchDailyEcoSummaries(
+  daysLimit = 30
+): Promise<DailyEcoSummaryDoc[]> {
+  const snap = await getDocs(
+    query(
+      collection(db, 'daily_eco_summaries'),
+      orderBy('date', 'desc'),
+      limit(daysLimit)
+    )
+  );
+  const rows = snap.docs.map((d) => d.data() as DailyEcoSummaryDoc);
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  return rows;
+}
+
 export function subscribeWastePickupRequests(
   onData: (requests: WastePickupRequestDoc[]) => void,
   onError?: (err: Error) => void
@@ -218,6 +247,19 @@ export function subscribeWastePickupRequests(
       }
     }
   );
+}
+
+export async function fetchWastePickupRequests(
+  limitCount = 60
+): Promise<WastePickupRequestDoc[]> {
+  const snap = await getDocs(
+    query(
+      collection(db, 'waste_pickup_requests'),
+      orderBy('createdAt', 'desc'),
+      limit(limitCount)
+    )
+  );
+  return snap.docs.map((d) => d.data() as WastePickupRequestDoc);
 }
 
 export async function logKitchenWasteAndWastewater(params: {

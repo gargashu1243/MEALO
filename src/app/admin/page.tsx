@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -23,7 +23,7 @@ import {
   Users,
   Utensils,
 } from 'lucide-react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, query } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { useFirebase } from '@/components/providers/FirebaseProvider';
 import { Navbar } from '@/components/common/Navbar';
@@ -49,8 +49,8 @@ import {
   exportAdminPdfReport,
 } from '@/lib/export/adminReports';
 import {
+  fetchAuditLogsAdmin,
   subscribeAllOrdersAdmin,
-  subscribeAuditLogsAdmin,
 } from '@/lib/firebase/adminOpsService';
 import { db } from '@/lib/firebase/client';
 import {
@@ -59,12 +59,12 @@ import {
 } from '@/lib/firebase/demoSeedService';
 import { subscribeCanteenSettings } from '@/lib/firebase/slotService';
 import {
-  subscribeAllPayments,
-  subscribeAllRefunds,
+  fetchAllPayments,
+  fetchAllRefunds,
 } from '@/lib/firebase/walletService';
 import {
-  subscribeAllWasteLogs,
-  subscribeWastePickupRequests,
+  fetchAllWasteLogs,
+  fetchWastePickupRequests,
 } from '@/lib/firebase/wasteService';
 import type {
   AuditLogDoc,
@@ -122,37 +122,74 @@ export default function AdminPortalPage() {
   const [auditLoading, setAuditLoading] = useState(true);
   const [demoBusy, setDemoBusy] = useState<'seed' | 'clear' | null>(null);
 
-  useEffect(() => {
-    if (!authReady) return;
-    if (!user || !profile) {
-      router.replace('/login?redirect=/admin');
-    } else if (profile.role !== 'admin' || !isAccountApproved(profile.status)) {
-      router.replace(`${getRoleHomePath(profile.role)}?denied=1`);
-    }
-  }, [authReady, user, profile, router]);
+  const adminUid = profile?.uid;
+  const adminRole = profile?.role;
+  const adminStatus = profile?.status;
+  const authUid = user?.uid;
 
   useEffect(() => {
-    if (!profile || profile.role !== 'admin' || !isAccountApproved(profile.status)) {
+    if (!authReady) return;
+    if (!authUid || !adminUid || !adminRole) {
+      router.replace('/login?redirect=/admin');
+    } else if (adminRole !== 'admin' || !isAccountApproved(adminStatus)) {
+      router.replace(`${getRoleHomePath(adminRole)}?denied=1`);
+    }
+  }, [authReady, authUid, adminUid, adminRole, adminStatus, router]);
+
+  const loadSecondaryAdminData = useCallback(async () => {
+    if (!adminUid || adminRole !== 'admin' || !isAccountApproved(adminStatus)) {
       return;
     }
 
-    const unsubPending = onSnapshot(
-      query(collection(db, 'users'), where('status', 'in', ['pending', 'PENDING'])),
-      (snap) => {
-        const count = snap.docs.filter((d) => {
-          const role = d.data()?.role;
-          const req = d.data()?.requestedRole;
-          return (
-            role === 'staff' ||
+    const [
+      usersRes,
+      paymentsRes,
+      refundsRes,
+      wasteRes,
+      pickupsRes,
+      auditRes,
+    ] = await Promise.allSettled([
+      getDocs(query(collection(db, 'users'), limit(150))),
+      fetchAllPayments(120),
+      fetchAllRefunds(120),
+      fetchAllWasteLogs(150),
+      fetchWastePickupRequests(60),
+      fetchAuditLogsAdmin(200),
+    ]);
+
+    if (usersRes.status === 'fulfilled') {
+      const count = usersRes.value.docs.filter((d) => {
+        const data = d.data();
+        const st = String(data?.status ?? '').toLowerCase();
+        const role = data?.role;
+        const req = data?.requestedRole;
+        return (
+          st === 'pending' &&
+          (role === 'staff' ||
             role === 'collector' ||
             req === 'staff' ||
-            req === 'collector'
-          );
-        }).length;
-        setPendingApprovalsCount(count);
-      },
-      () => {}
-    );
+            req === 'collector')
+        );
+      }).length;
+      setPendingApprovalsCount(count);
+    } else {
+      setPendingApprovalsCount(0);
+    }
+
+    if (paymentsRes.status === 'fulfilled') setPayments(paymentsRes.value);
+    if (refundsRes.status === 'fulfilled') setRefunds(refundsRes.value);
+    if (wasteRes.status === 'fulfilled') setWasteLogs(wasteRes.value);
+    if (pickupsRes.status === 'fulfilled') setPickupRequests(pickupsRes.value);
+    if (auditRes.status === 'fulfilled') setAuditLogs(auditRes.value);
+    setAuditLoading(false);
+  }, [adminUid, adminRole, adminStatus]);
+
+  useEffect(() => {
+    if (!adminUid || adminRole !== 'admin' || !isAccountApproved(adminStatus)) {
+      return;
+    }
+
+    void loadSecondaryAdminData();
 
     const unsubOrders = subscribeAllOrdersAdmin(
       (rows) => {
@@ -162,33 +199,12 @@ export default function AdminPortalPage() {
       () => setOrdersLoading(false)
     );
     const unsubSettings = subscribeCanteenSettings(setSettings, () => {});
-    const unsubPayments = subscribeAllPayments(setPayments, () => {});
-    const unsubRefunds = subscribeAllRefunds(setRefunds, () => {});
-    const unsubWasteLogs = subscribeAllWasteLogs(150, setWasteLogs, () => {});
-    const unsubPickups = subscribeWastePickupRequests(
-      setPickupRequests,
-      () => {}
-    );
-    const unsubAudit = subscribeAuditLogsAdmin(
-      200,
-      (rows) => {
-        setAuditLogs(rows);
-        setAuditLoading(false);
-      },
-      () => setAuditLoading(false)
-    );
 
     return () => {
-      unsubPending();
       unsubOrders();
       unsubSettings();
-      unsubPayments();
-      unsubRefunds();
-      unsubWasteLogs();
-      unsubPickups();
-      unsubAudit();
     };
-  }, [profile]);
+  }, [adminUid, adminRole, adminStatus, loadSecondaryAdminData]);
 
   const buildRulesSummary = () => {
     if (!settings) return 'Default Mealo canteen rules active';
@@ -241,6 +257,7 @@ export default function AdminPortalPage() {
         profile.uid,
         profile.displayName
       );
+      await loadSecondaryAdminData();
       toast.success('Faculty demo dataset seeded', {
         description: `${summary.seededOrders} today orders, ${summary.seededWasteLogs} waste logs (18 kg food + 320 L water), ${summary.seededPickups} pickups, ${summary.seededRatings} ratings & ${summary.seededNotifications} notifications.`,
       });
@@ -258,6 +275,7 @@ export default function AdminPortalPage() {
     setDemoBusy('clear');
     try {
       const res = await clearDemoData();
+      await loadSecondaryAdminData();
       toast.success(`Cleared ${res.deletedDocs} demo record(s)`, {
         description:
           'Deleted only isDemo: true records. Menu items, users, and canteen settings were preserved.',

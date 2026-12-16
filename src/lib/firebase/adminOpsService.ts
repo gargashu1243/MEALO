@@ -4,6 +4,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -96,6 +97,19 @@ export function subscribeAuditLogsAdmin(
       else handleFirestoreError(err, OperationType.LIST, 'audit_logs');
     }
   );
+}
+
+export async function fetchAuditLogsAdmin(
+  limitCount: number = 200
+): Promise<AuditLogDoc[]> {
+  const snap = await getDocs(
+    query(
+      collection(db, 'audit_logs'),
+      orderBy('createdAt', 'desc'),
+      limit(limitCount)
+    )
+  );
+  return snap.docs.map((d) => d.data() as AuditLogDoc);
 }
 
 export function subscribeAnnouncementsAdmin(

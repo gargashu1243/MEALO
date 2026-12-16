@@ -4,6 +4,8 @@ import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
   doc,
   getDocFromServer,
   type Firestore,
@@ -14,10 +16,34 @@ const app: FirebaseApp = getApps().length
   ? getApp()
   : initializeApp(firebaseConfig);
 
-export const db: Firestore = getFirestore(
-  app,
-  firebaseConfig.firestoreDatabaseId
-);
+const globalForFirestore = globalThis as typeof globalThis & {
+  __mealoFirestoreDb?: Firestore;
+};
+
+function getOrInitializeFirestore(): Firestore {
+  if (globalForFirestore.__mealoFirestoreDb) {
+    return globalForFirestore.__mealoFirestoreDb;
+  }
+
+  let instance: Firestore;
+  try {
+    instance = initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        localCache: memoryLocalCache(),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    instance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+
+  globalForFirestore.__mealoFirestoreDb = instance;
+  return instance;
+}
+
+export const db: Firestore = getOrInitializeFirestore();
 export const auth: Auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 

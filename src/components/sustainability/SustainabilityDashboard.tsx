@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Droplets,
   Leaf,
   Recycle,
+  RotateCw,
   Scale,
   Sprout,
 } from 'lucide-react';
@@ -23,12 +24,13 @@ import {
   YAxis,
 } from 'recharts';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  subscribeAllWasteLogs,
-  subscribeDailyEcoSummaries,
-  subscribeWastePickupRequests,
+  fetchAllWasteLogs,
+  fetchDailyEcoSummaries,
+  fetchWastePickupRequests,
 } from '@/lib/firebase/wasteService';
 import type {
   DailyEcoSummaryDoc,
@@ -44,32 +46,53 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
   const [wasteLogs, setWasteLogs] = useState<WasteLogDoc[]>([]);
   const [pickups, setPickups] = useState<WastePickupRequestDoc[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const canInspectOperations =
     role === 'admin' || role === 'staff' || role === 'collector';
 
+  const loadEcoData = useCallback(
+    async (silent = false) => {
+      if (silent) setRefreshing(true);
+      setLoadError(null);
+      try {
+        const tasks: Array<Promise<unknown>> = [fetchDailyEcoSummaries(30)];
+        if (canInspectOperations) {
+          tasks.push(fetchAllWasteLogs(120), fetchWastePickupRequests(60));
+        }
+
+        const results = await Promise.allSettled(tasks);
+        const errors: string[] = [];
+
+        const ecoRes = results[0] as PromiseSettledResult<DailyEcoSummaryDoc[]>;
+        if (ecoRes.status === 'fulfilled') setSummaries(ecoRes.value);
+        else errors.push(ecoRes.reason instanceof Error ? ecoRes.reason.message : 'Unable to load eco summaries.');
+
+        if (canInspectOperations) {
+          const logsRes = results[1] as PromiseSettledResult<WasteLogDoc[]>;
+          const pickupsRes = results[2] as PromiseSettledResult<
+            WastePickupRequestDoc[]
+          >;
+          if (logsRes.status === 'fulfilled') setWasteLogs(logsRes.value);
+          else errors.push(logsRes.reason instanceof Error ? logsRes.reason.message : 'Unable to load waste logs.');
+
+          if (pickupsRes.status === 'fulfilled') setPickups(pickupsRes.value);
+          else errors.push(pickupsRes.reason instanceof Error ? pickupsRes.reason.message : 'Unable to load pickups.');
+        }
+
+        if (errors.length > 0) setLoadError(errors[0]);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [canInspectOperations]
+  );
+
   useEffect(() => {
-    const unsubs: Array<() => void> = [];
-    unsubs.push(
-      subscribeDailyEcoSummaries(
-        30,
-        (rows) => {
-          setSummaries(rows);
-          setLoading(false);
-        },
-        () => setLoading(false)
-      )
-    );
-
-    if (canInspectOperations) {
-      unsubs.push(subscribeAllWasteLogs(120, setWasteLogs, () => {}));
-      unsubs.push(subscribeWastePickupRequests(setPickups, () => {}));
-    }
-
-    return () => {
-      for (const u of unsubs) u();
-    };
-  }, [canInspectOperations]);
+    void loadEcoData(false);
+  }, [loadEcoData]);
 
   const totals = useMemo(() => {
     let totalWasteKg = 0;
@@ -174,6 +197,31 @@ export function SustainabilityDashboard({ role }: { role: UserRole }) {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-4 py-3 text-sm text-[#92400E] dark:text-[#FCD34D]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Could not load all sustainability telemetry ({loadError}). Ensure
+              the latest Firestore security rules are published.
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={() => void loadEcoData(true)}
+          >
+            <RotateCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </Button>
+        </div>
+      )}
+
       {/* KPI Metrics Strip */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="p-5">
